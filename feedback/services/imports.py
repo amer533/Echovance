@@ -20,6 +20,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from feedback.models import CustomerMessage, ImportBatch
+from feedback.redaction import redact_pii  # also importable from here by existing callers
 
 logger = logging.getLogger(__name__)
 
@@ -31,8 +32,6 @@ MAX_STORED_ERRORS = 200
 INSERT_CHUNK = 1000
 MAX_ID = 2**63 - 1
 
-_EMAIL_RE = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+")
-_PHONE_RE = re.compile(r"(?<!\w)\+?\d[\d\s().-]{7,}\d(?!\w)")
 _CONTROL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 
 
@@ -54,12 +53,6 @@ class ParsedRow:
     text: str
     in_response_to_id: int | None
     response_ids: str
-
-
-def redact_pii(text: str) -> str:
-    text = _EMAIL_RE.sub("[email]", text)
-    # Only sequences with >= 9 digits are treated as phone/card numbers (keeps app versions, prices).
-    return _PHONE_RE.sub(lambda m: "[phone]" if sum(c.isdigit() for c in m.group()) >= 9 else m.group(), text)
 
 
 def clean_text(text: str) -> str:

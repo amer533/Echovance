@@ -7,11 +7,14 @@ from feedback.services import llm_budget
 
 
 class Command(BaseCommand):
-    help = "Show or change the persisted real-LLM request budget (hard ceiling 20)."
+    help = ("Show or change the persisted real-LLM request budget. The authorised total is cumulative over the "
+            "database's lifetime and capped by LLM_LIFETIME_REQUEST_CEILING.")
 
     def add_arguments(self, parser):
         parser.add_argument("--authorize", type=int, metavar="TOTAL",
-                            help="Set the cumulative authorised total of real requests (<= 20)")
+                            help="Set the CUMULATIVE authorised total of real requests: requests already used plus "
+                                 "the new ones you allow (at most LLM_LIFETIME_REQUEST_CEILING, currently "
+                                 f"{llm_budget.lifetime_ceiling()})")
         parser.add_argument("--confirm", action="store_true", help="Required with --authorize")
         parser.add_argument("--clear-halt", action="store_true", help="Re-enable live calls after a halt")
         parser.add_argument("--log", action="store_true", help="List every real request")

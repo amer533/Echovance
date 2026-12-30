@@ -1,0 +1,13 @@
+Echovance rc-2026-10-17 verification summary (aggregate only; no message text or ids)
+
+Release suite (final, acceptance-v3): 515 passed, 0 failed, 0 skipped in 284.31s  [PostgreSQL 16.14, disposable test_echovance_rc2, 5 Edge browser tests ran]
+With reviewer's original R1-R7 probe file added temporarily: 1 failed, 516 passed in 245.89s (0:04:05) (the 1 failure = original R1 probe raising the intended ambiguity error first, as recorded for revision 2)
+manage.py check: System check identified no issues (0 silenced).
+makemigrations --check --dry-run: No changes detected
+R8 probes on unmodified revision-2 source: 5 failed; after fix: 5 passed
+Snapshot migration (copy of pre-v4-pilot backup, at 0010; counts = messages|analyses|mentions|active mentions|alerts|actions|LLM request rows): migrate -> 0013 OK, counts before 8000|43|30|30|0|0|30|0010_extraction_audit / after 8000|43|30|30|0|0|30; rollback to 0010 OK; copy dropped
+Clean venv install (requirements.txt -c constraints.txt): OK; manage.py check OK; runserver: /accounts/login/ 200, / 302, /api/messages/ 403 (anonymous)
+Reviewer's original R2 package (sha256 21b942bb...7b915, manifest verified), unchanged test_shared_corrections.py + test_adapted_probes.py:
+  release commit 5ade98f: 10 passed; final tree: 10 passed; control on revision-2 source: 8 passed, 2 failed (as the reviewer reported)
+Historical OpenAI pilot provider latency (aggregates of private read-only exports; NOT extract-v5): job #2 extract-v3 n=20 mean 1721 ms;
+  job #3 extract-v4 n=7 mean 2486 ms; job #1 extract-v2 (8 successful) ~2016 ms owner-reported, not independently verified

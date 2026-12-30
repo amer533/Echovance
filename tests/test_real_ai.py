@@ -12,6 +12,7 @@ import httpx
 import pytest
 from django.core.exceptions import PermissionDenied
 
+from feedback.ai import extraction
 from feedback.ai.client import LLMClient, LLMConfigError, MockProvider, get_llm_client
 from feedback.ai.privacy import redact
 from feedback.models import (ActionItem, AnalysisJob, CustomerMessage, EvaluationLabel, IssueMention,
@@ -497,10 +498,13 @@ def test_blind_labelling_gold_and_kappa(analyst, manager, monkeypatch):
         evaluation.save_label(analyst, msgs[1], "question", [], role="adjudicator")
     gold, agreement = evaluation.gold_from_db(min_annotators=2)
     assert [g.tweet_id for g in gold] == [msgs[0].source_message_id]
-    assert agreement["unresolved_disagreements"] == 1 and agreement["double_labelled"] == 2
+    assert agreement["unresolved_disagreements"] == 1
+    kappa = agreement["inter_annotator_agreement"]  # human vs human, before adjudication
+    assert kappa["pair"] == ["ana", "mgr"] and kappa["n"] == 2 and kappa["kappa"] == 0.0
     evaluation.save_label(manager, msgs[1], "complaint", [CHARGE], role="adjudicator")
-    gold, _ = evaluation.gold_from_db(min_annotators=2)
-    assert len(gold) == 2
+    gold, agreement = evaluation.gold_from_db(min_annotators=2)
+    assert len(gold) == 2 and agreement["gold_adjudicated"] == 1 and agreement["gold_agreed"] == 1
+    assert EvaluationLabel.objects.filter(message=msgs[1], role="annotator").count() == 2  # originals kept
     other = factories.message(text="not in the sample")
     with pytest.raises(ValueError):
         evaluation.save_label(analyst, other, "question", [])
@@ -510,13 +514,15 @@ def test_evaluation_uses_only_real_llm_predictions(real_mode, settings):
     settings.ECHOVANCE_AI_MODE = "demo"
     (m,) = _mock_analyse("I was charged twice")
     gold = [evaluation.GoldItem(m.source_message_id, "complaint", {CHARGE})]
-    assert evaluation.evaluate(gold)["status"] == "refused"
+    config = evaluation.EvalConfig("openai", "gpt-4o-mini", extraction.PROMPT_VERSION)
+    assert evaluation.evaluate(gold, config)["status"] == "refused"
     settings.ECHOVANCE_AI_MODE = "real"
     authorize(3)
     AnalysisService(openai_client(FakeOpenAI())).run(limit=5, selection="promote_mock")
-    r = evaluation.evaluate(gold)
-    assert r["status"] == "measured" and r["complaint_detection"]["f1"] == 1.0
-    assert r["real_usage"]["requests"] == 1 and r["real_usage"]["mean_input_tokens"] == 1000
+    r = evaluation.evaluate(gold, config)
+    assert r["status"] == "complete" and r["complaint_detection"]["f1"] == 1.0
+    assert r["experiment_usage"]["requests"] == 1 and r["experiment_usage"]["mean_input_tokens"] == 1000
+    assert r["lifetime_usage"]["requests"] == 1
 
 
 def test_labelling_page_is_blind(client, analyst, monkeypatch, settings):
@@ -605,7 +611,9 @@ def test_default_job_limits_afford_the_longest_message_at_openai_prices(real_mod
     long = factories.message(text="charged twice " + "and still waiting for help " * 60)  # > LLM_MAX_INPUT_CHARS
     job = jobs.create_job(user=manager, selection="message_ids", message_ids=[long.pk], max_messages=1,
                           client=openai_client(FakeOpenAI()))
-    assert job.max_cost_usd == Decimal("0.0011")  # $0.00107565 worst case, rounded UP to 4 decimals
+    # extract-v5: 3,249 input + 1,024 output tokens = $0.00110175 worst case, rounded UP to 4 decimals
+    # (extract-v4 was 3,981 input tokens = $0.00121155 -> 0.0013)
+    assert job.max_cost_usd == Decimal("0.0012")
     jobs.authorize(job, manager)
     server = FakeOpenAI()
     done = jobs.run_job(job.pk, client=openai_client(server, job=job))

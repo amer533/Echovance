@@ -1,0 +1,30 @@
+{% extends "feedback/base.html" %}
+{% block title %}Trend runs{% endblock %}
+{% block content %}
+<div class="page-head"><div><h1>Trend runs ({{ rule_version }})</h1>
+  <p class="secondary">Every run names ONE extraction configuration, a cohort, the grouping revision and its windows, and stores per-window coverage. Thresholds are the same as trend-v1; only the counted population is defined differently (see a run's definitions). Legacy trend-v1 alerts stay on the <a href="{% url 'alerts' %}">Alerts</a> page.</p></div></div>
+<div class="grid grid-2" style="margin-bottom:16px">
+<section class="card"><h2>New run</h2>
+  {% if can_run_pipeline %}{% if configs %}
+  <form method="post" action="{% url 'trend-run-detect' %}">{% csrf_token %}
+    <div class="field"><label for="cfg">Extraction configuration</label><select id="cfg" name="extraction_config">{% for c in configs %}<option value="{{ c.config_hash }}">{{ c.prompt_version }} / {{ c.validator_version }} / {{ c.acceptance_policy }} · {{ c.provider }}/{{ c.model_name }} · {{ c.short_hash }}</option>{% endfor %}</select></div>
+    <div class="field"><label for="coh">Cohort</label><select id="coh" name="cohort"><option value="">all imported roots</option>{% for c in cohorts %}<option value="{{ c }}">{{ c }}</option>{% endfor %}</select><span class="help">A temporal cohort may not contain development or held-out split ids.</span></div>
+    <div class="field"><label for="scope">Data scope</label><select id="scope" name="scope"><option value="real">real (LLM)</option><option value="demo">demo (MOCK)</option></select></div>
+    <button class="btn btn-primary" type="submit">Run for the latest window</button></form>
+  {% else %}<p class="muted">No extraction configuration has been used yet.</p>{% endif %}
+  {% else %}<p class="muted">Your role cannot run detection.</p>{% endif %}
+</section>
+<section class="card"><h2>Reading the numbers</h2><ul class="small secondary">
+  <li>Counts are distinct customer roots in the selected cohort, not all customers; they do not establish a cause.</li>
+  <li><strong>Emerging</strong> = a rise from zero <em>accepted</em> baseline mentions.</li>
+  <li>Pending, failed and privacy-blocked roots are shown per window and never counted as non-complaints. Fewer accepted mentions while review is pending is not evidence of improvement.</li></ul></section>
+</div>
+<section class="card">
+  {% if page.object_list %}<div class="table-wrap"><table><thead><tr><th>Run</th><th>Window (UTC)</th><th>Configuration</th><th>Cohort</th><th>Grouping rev.</th><th>Data</th></tr></thead><tbody>
+  {% for r in page %}<tr><td><a href="{% url 'trend-run-detail' r.pk %}">#{{ r.pk }}</a>{% if r.is_stale %} <span class="badge badge-bad">stale</span>{% endif %}</td><td class="small nowrap">{{ r.window_start|date:"j M Y" }} – {{ r.window_end|date:"j M Y" }}</td>
+    <td class="small">{{ r.extraction_config.prompt_version }}/{{ r.extraction_config.validator_version }} <span class="mono">{{ r.extraction_config.short_hash }}</span></td><td class="small mono">{{ r.cohort_key }}</td><td class="num">{{ r.grouping_revision }}</td>
+    <td>{% if r.sufficient_data %}<span class="badge badge-good">sufficient</span>{% else %}<span class="badge badge-warn">insufficient</span>{% endif %}</td></tr>{% endfor %}
+  </tbody></table></div>{% include "feedback/partials/pagination.html" %}
+  {% else %}<p class="empty">No trend-v2 runs yet.</p>{% endif %}
+</section>
+{% endblock %}

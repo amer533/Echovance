@@ -12,6 +12,10 @@ router.register("alerts", views.AlertViewSet, basename="alert")
 router.register("actions", views.ActionViewSet, basename="action")
 router.register("jobs", views.AnalysisJobViewSet, basename="job")
 router.register("grouping-suggestions", views.GroupingSuggestionViewSet, basename="grouping-suggestion")
+router.register("extraction-configs", views.ExtractionConfigViewSet, basename="extraction-config")
+router.register("observations", views.ObservationViewSet, basename="observation")
+router.register("clusters", views.ProblemClusterViewSet, basename="cluster")
+router.register("trend-runs", views.TrendRunViewSet, basename="trend-run")
 
 urlpatterns = [
     path("dashboard/summary/", views.DashboardSummaryView.as_view(), name="api-dashboard-summary"),

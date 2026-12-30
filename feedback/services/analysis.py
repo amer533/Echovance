@@ -1,8 +1,8 @@
 """Analysis orchestration: select eligible messages, gate privacy, call the LLM, validate, persist.
 
-Idempotency: an analysis is unique per (message, provider, model, prompt_version). Re-running skips
-messages already analysed with the same configuration; failed analyses are retried by updating the
-same row. Network calls happen outside DB transactions; persistence of one message (analysis +
+Idempotency: an analysis is unique per (message, extraction configuration identity; see ai/identity.py). Re-running
+skips messages already analysed with the same configuration; failed analyses are retried by updating the same row.
+A validator-, policy-, schema- or preprocessing-only change is a different configuration and creates a new row. Network calls happen outside DB transactions; persistence of one message (analysis +
 mentions + status + supersession of the previous current analysis) is atomic.
 
 Selections:
@@ -12,6 +12,10 @@ Selections:
   retry_failed  conversations whose last attempt with this provider/model/prompt failed
   message_ids   explicit conversations
 A failed real attempt is stored as status=failed and never becomes the current analysis.
+
+Partial acceptance (acceptance-v1): every observation is persisted with its decision by services/acceptance.py;
+accepted observations create counted mentions even when other observations of the same message are pending or the
+message needs review. Reuse copies only fully SUCCEEDED results of the SAME configuration identity.
 """
 from __future__ import annotations
 
@@ -24,12 +28,11 @@ from django.db import transaction
 from django.db.models import Exists, OuterRef
 from django.utils import timezone
 
-from feedback.ai import extraction
+from feedback.ai import extraction, identity
 from feedback.ai.client import HALT_CODES, LLMClient, LLMError, LLMResponse, get_llm_client
 from feedback.models import AnalysisJob, AnalysisRun, CustomerMessage, IssueMention, MessageAnalysis
 
-from . import privacy_gate
-from .grouping import get_or_create_issue
+from . import acceptance, privacy_gate
 from .llm_budget import NOT_SENT_CODES
 
 logger = logging.getLogger(__name__)
@@ -49,6 +52,8 @@ class _Outcome:
     redaction: dict | None = None
     blocked_reason: str = ""
     reused: MessageAnalysis | None = None
+    prepared_chars: int = 0
+    transmitted: str = ""  # message body as sent (redacted, cut); in memory only, used by validation, never stored
 
 
 class AnalysisService:
@@ -57,11 +62,12 @@ class AnalysisService:
         self.job = job
         self.source = MessageAnalysis.Source.MOCK if self.client.is_mock else MessageAnalysis.Source.LLM
         self.new_mention_ids: list[int] = []
+        # identity of the code AND of the request parameters this client actually sends
+        self.config = identity.config_for_client(self.client)
 
     # ---------- selection ----------
     def _key(self):
-        return dict(provider=self.client.provider_name, model_name=self.client.model,
-                    prompt_version=extraction.PROMPT_VERSION)
+        return dict(extraction_config=self.config)
 
     def _already_done(self):
         return MessageAnalysis.objects.filter(message=OuterRef("pk"), **self._key()).exclude(
@@ -96,19 +102,26 @@ class AnalysisService:
 
     # ---------- execution ----------
     def _reusable(self, fingerprint: str) -> MessageAnalysis | None:
+        """Only a SUCCEEDED analysis (every observation decided automatically, nothing pending, no message-level
+        reason) of the SAME configuration identity is reused. A needs_review / partially accepted one is never
+        copied: a rebuilt payload could turn pending observations into a counted success. The identity covers
+        prompt, schema, taxonomy, validator, acceptance policy and preprocessing, so no stricter rule is bypassed."""
         if self.client.is_mock or not fingerprint:
             return None
         return (MessageAnalysis.objects.filter(input_fingerprint=fingerprint, source=MessageAnalysis.Source.LLM,
-                                               reused_from__isnull=True, **self._key())
-                .exclude(status=MessageAnalysis.Status.FAILED).exclude(validated_output=None).first())
+                                               status=MessageAnalysis.Status.SUCCEEDED, reused_from__isnull=True,
+                                               **self._key())
+                .exclude(validated_output=None).first())
 
     def _call(self, message: CustomerMessage) -> _Outcome:
         gate = privacy_gate.check(message, self.client.provider_name, self.client.is_mock)
-        prompt, truncated = extraction.build_user_prompt(gate.redaction.text, settings.LLM["MAX_INPUT_CHARS"])
+        prompt, truncated = extraction.build_user_prompt_v5(gate.redaction.text, settings.LLM["MAX_INPUT_CHARS"])
         # Same fingerprint the client logs for the request (system prompt embeds the prompt version).
         fp = LLMClient.request_fingerprint(self.client.provider_name, self.client.model, "message_extraction",
                                            extraction.SYSTEM_PROMPT, prompt)
-        out = _Outcome(message, truncated=truncated, fingerprint=fp, redaction=gate.redaction.counts)
+        out = _Outcome(message, truncated=truncated, fingerprint=fp, redaction=gate.redaction.counts,
+                       prepared_chars=len(gate.redaction.text),
+                       transmitted=extraction.prepared_body(gate.redaction.text, settings.LLM["MAX_INPUT_CHARS"])[0])
         if not gate.allowed:
             out.blocked_reason = gate.reason
             return out
@@ -135,7 +148,7 @@ class AnalysisService:
     def run(self, *, limit: int, message_ids: list[int] | None = None, user=None, retry_failed: bool = True,
             workers: int = 1, selection: str | None = None, stop_on_error: bool = False) -> AnalysisRun:
         run = AnalysisRun.objects.create(provider=self.client.provider_name, model_name=self.client.model,
-                                         prompt_version=extraction.PROMPT_VERSION,
+                                         prompt_version=self.config.prompt_version,
                                          is_mock=self.client.is_mock, started_by=user)
         try:
             if not self.client.is_mock:
@@ -192,41 +205,50 @@ class AnalysisService:
             logger.exception("Post-run refresh failed")
 
     # ---------- persistence ----------
-    def _validate(self, data: dict, msg: CustomerMessage, outcome: _Outcome, defaults: dict):
+    def _validate(self, data: dict, msg: CustomerMessage, outcome: _Outcome, defaults: dict, origin: str):
+        """`origin` says what the audit's model_output is: the provider's reply, or a payload rebuilt from an earlier
+        analysis's accepted output (reuse), which is not model output."""
         S = MessageAnalysis.Status
         try:
-            validated = extraction.validate_extraction(data, msg.text)
+            validated = extraction.validate_v5(data, msg.text, truncated=outcome.truncated,
+                                               transmitted_text=outcome.transmitted)
         except extraction.ExtractionSchemaError as exc:
-            defaults.update(status=S.FAILED, error_code="schema_validation_failed", error_detail=str(exc)[:300])
+            defaults.update(status=S.FAILED, error_code="schema_validation_failed", error_detail=str(exc)[:300],
+                            extraction_audit={**(exc.audit or {}), "origin": origin})
             return None
-        if outcome.truncated:
-            validated.review_reasons.append("input_truncated")
         defaults.update(status=S.NEEDS_REVIEW if validated.needs_review else S.SUCCEEDED,
                         message_type=validated.message_type, is_complaint=validated.is_complaint,
-                        review_reasons=validated.review_reasons, validated_output=validated.as_dict())
+                        review_reasons=validated.review_reasons, validated_output=validated.as_dict(),
+                        extraction_audit={**validated.audit, "origin": origin})
         return validated
 
     @staticmethod
     def _reuse_payload(prev: MessageAnalysis) -> dict:
+        """extract-v5 output rebuilt from a SUCCEEDED analysis's stored observations (all of them, including the
+        automatically rejected duplicates), then re-validated against the new message exactly like provider output."""
         out = prev.validated_output or {}
-        model_flag = [r for r in prev.review_reasons if r.startswith("model_flagged")]
         return {"message_type": out.get("message_type", prev.message_type),
-                "is_complaint": out.get("is_complaint", prev.is_complaint),
                 "overall_sentiment": out.get("overall_sentiment", "neutral"),
-                "aspects": [{**{k: a[k] for k in ("category", "subtype", "sentiment", "summary", "evidence")},
-                             "evidence_basis": a.get("evidence_basis", "explicit"),
-                             "related_symptoms": a.get("related_symptoms", [])}
-                            for a in out.get("aspects", [])],
-                "needs_review": bool(model_flag),
-                "review_reason": model_flag[0].partition(": ")[2] if model_flag else ""}
+                "observations": [{"description": o.description, "evidence": o.evidence_text, "basis": o.basis,
+                                  "mapping": o.mapping, "issue_key": o.proposed_key, "sentiment": o.sentiment}
+                                 for o in prev.observations.order_by("index")],
+                "concern": ""}
 
     def _persist(self, run: AnalysisRun, outcome: _Outcome) -> None:
         msg = outcome.message
         S = MessageAnalysis.Status
         defaults = {"run": run, "job": self.job, "is_mock": self.client.is_mock, "source": self.source,
+                    "provider": self.client.provider_name, "model_name": self.client.model,
+                    "prompt_version": self.config.prompt_version,
                     "error_code": "", "error_detail": "", "review_reasons": [], "validated_output": None,
+                    "extraction_audit": None, "provider_model_id": "", "review_state": "",
                     "input_fingerprint": outcome.fingerprint, "redaction": outcome.redaction or {},
-                    "reused_from": None}
+                    "reused_from": None,
+                    # Input preparation record: root message only, its own timestamp as the decision time.
+                    "input_context": {"context_policy": extraction.CONTEXT_POLICY, "root_only": True,
+                                      "truncated": outcome.truncated, "prepared_chars": outcome.prepared_chars,
+                                      "max_input_chars": settings.LLM["MAX_INPUT_CHARS"],
+                                      "decision_time": msg.created_at.isoformat()}}
         validated = None
         if outcome.blocked_reason:
             defaults.update(status=S.FAILED, error_code="privacy_blocked", error_detail=outcome.blocked_reason[:300],
@@ -234,7 +256,8 @@ class AnalysisService:
         elif outcome.reused is not None:
             defaults.update(reused_from=outcome.reused, attempts=0, latency_ms=0, total_ms=0, provider_latency_ms=0,
                             queue_wait_ms=0, input_tokens=0, output_tokens=0)
-            validated = self._validate(self._reuse_payload(outcome.reused), msg, outcome, defaults)
+            validated = self._validate(self._reuse_payload(outcome.reused), msg, outcome, defaults,
+                                       origin="reused_accepted_output")
         elif outcome.error is not None:
             defaults.update(status=S.FAILED, error_code=outcome.error.code,
                             error_detail=outcome.error.detail, attempts=outcome.error.attempts)
@@ -246,12 +269,15 @@ class AnalysisService:
             resp = outcome.response
             defaults.update(attempts=resp.attempts, latency_ms=resp.total_ms, total_ms=resp.total_ms,
                             provider_latency_ms=resp.provider_latency_ms, queue_wait_ms=resp.queue_wait_ms,
-                            input_tokens=resp.input_tokens, output_tokens=resp.output_tokens)
-            validated = self._validate(resp.data, msg, outcome, defaults)
+                            input_tokens=resp.input_tokens, output_tokens=resp.output_tokens,
+                            provider_model_id=resp.returned_model)
+            validated = self._validate(resp.data, msg, outcome, defaults, origin="provider_response")
 
         with transaction.atomic():
             msg = CustomerMessage.objects.select_for_update().get(pk=msg.pk)
             analysis, _ = MessageAnalysis.objects.update_or_create(message=msg, **self._key(), defaults=defaults)
+            if analysis.status == S.FAILED:
+                analysis.observations.all().delete()
             if analysis.status == S.FAILED:
                 run.failed += 1
                 if not msg.analyses.filter(is_current=True).exists():
@@ -266,20 +292,16 @@ class AnalysisService:
                 analysis.is_current = True
                 analysis.save(update_fields=["is_current"])
                 analysis.mentions.all().delete()
-                # Only fully validated analyses contribute issue mentions (counted in trends).
+                # Accepted observations create counted mentions even when others are pending (acceptance-v1).
+                self.new_mention_ids += acceptance.persist_observations(analysis, validated)
                 if analysis.status == S.SUCCEEDED:
-                    for a in validated.aspects:
-                        mention = IssueMention.objects.create(
-                            issue=get_or_create_issue(a.category, a.subtype), analysis=analysis, message=msg,
-                            message_created_at=msg.created_at, sentiment=a.sentiment, summary=a.summary,
-                            evidence_text=a.evidence[:500], evidence_start=a.start, evidence_end=a.end,
-                            source=self.source)
-                        self.new_mention_ids.append(mention.pk)
                     run.succeeded += 1
                     msg.analysis_status = CustomerMessage.AnalysisStatus.COMPLETED
                 else:
                     run.needs_review += 1
                     msg.analysis_status = CustomerMessage.AnalysisStatus.NEEDS_REVIEW
+                    analysis.review_state = MessageAnalysis.ReviewState.OPEN
+                    analysis.save(update_fields=["review_state"])
                 msg.save(update_fields=["analysis_status"])
             if self.job is not None:
                 from django.db.models import F

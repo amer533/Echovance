@@ -29,9 +29,8 @@ class FakeRealProvider:
             if isinstance(o, Exception):
                 raise o
             return ProviderReply(o, 100, 20, 120)
-        return ProviderReply(json.dumps({"message_type": "question", "is_complaint": False,
-                                         "overall_sentiment": "neutral", "aspects": [], "needs_review": False,
-                                         "review_reason": ""}), 100, 20, 120)
+        return ProviderReply(json.dumps({"message_type": "question", "overall_sentiment": "neutral",
+                                         "observations": [], "concern": ""}), 100, 20, 120)
 
 
 def real_service(provider=None):

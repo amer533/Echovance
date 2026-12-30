@@ -14,6 +14,7 @@ import re
 from django.conf import settings
 from django.core.exceptions import PermissionDenied
 from django.db import IntegrityError, transaction
+from django.db.models import Q
 from django.utils import timezone
 
 from feedback import taxonomy
@@ -161,6 +162,17 @@ def accept_suggestion(suggestion: GroupingSuggestion, user, note: str = "") -> G
     m.original_issue_id = m.original_issue_id or s.current_issue_id
     m.regrouped_by, m.regrouped_at = user, now
     m.save()
+    # The observation behind the mention follows it; a problem-cluster membership is bucket-bound, so it ends
+    # (kept as history) when the mention leaves the bucket.
+    from feedback.models import ClusterEvent, ClusterMembership, ExtractionObservation
+    if not duplicate:
+        ExtractionObservation.objects.filter(mention=m).update(issue_id=s.suggested_issue_id)
+    for ms in ClusterMembership.objects.filter(is_active=True).filter(Q(mention=m) | Q(observation__mention=m)):
+        ms.is_active, ms.ended_by, ms.ended_at = False, user, now
+        ms.end_reason = "mention regrouped to another taxonomy bucket"
+        ms.save()
+        ClusterEvent.objects.create(cluster=ms.cluster, action="remove_member", actor=user,
+                                    details={"membership": ms.pk, "reason": "regrouped", "suggestion": s.pk})
     s.status, s.reviewed_by, s.reviewed_at, s.review_note = "accepted", user, now, note[:300]
     s.save()
     GroupingSuggestion.objects.filter(mention=m, status="pending").exclude(pk=s.pk).update(

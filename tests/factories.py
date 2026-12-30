@@ -5,6 +5,7 @@ import csv
 import io
 import itertools
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
@@ -87,3 +88,25 @@ def fill_window(b, start: datetime, days: int, total: int, issue_counts: dict[st
     while created < total:
         analysed_message(b, start + slot * created, ())
         created += 1
+
+
+PUBLISHED_SPLITS = Path(__file__).resolve().parent.parent / "data" / "spotifycares_public" / "eval"
+
+
+def write_split(directory: Path, name: str, ids) -> Path:
+    """A split file with the given ids and SYNTHETIC text."""
+    directory.mkdir(parents=True, exist_ok=True)
+    p = directory / name
+    with p.open("w", newline="", encoding="utf-8") as f:
+        w = csv.writer(f)
+        w.writerow(["tweet_id", "created_at", "text"])
+        for i in ids:
+            w.writerow([i, "Wed Nov 01 10:00:00 +0000 2017", f"synthetic {i}"])
+    return p
+
+
+def published_split_ids(kind: str) -> list[int]:
+    """Only the ids (never the text) of a published split, for tests that need the official cohort."""
+    from feedback.services.splits import FILES
+    with (PUBLISHED_SPLITS / FILES[kind]).open(newline="", encoding="utf-8") as f:
+        return [int(r["tweet_id"]) for r in csv.DictReader(f)]

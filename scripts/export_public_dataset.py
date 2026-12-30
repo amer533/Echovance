@@ -132,8 +132,10 @@ def main() -> None:
         splits[name] = len(split)
 
     analyses = []
-    qs = (MessageAnalysis.objects.filter(source="llm", is_mock=False).select_related("message")
-          .order_by("created_at", "pk"))
+    # Legacy (flat-aspect) configurations only: extract-v5 analyses have per-observation rows and their own
+    # validator; they are not part of the published historical snapshot.
+    qs = (MessageAnalysis.objects.filter(source="llm", is_mock=False, extraction_config__isnull=True)
+          .select_related("message").order_by("created_at", "pk"))
     for a in qs:
         msg = a.message
         text = published[str(msg.source_message_id)]

@@ -26,12 +26,16 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import django
-import psutil
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
 from django.core.management.base import BaseCommand, CommandError
 from django.db import connection, transaction
 from django.test import Client
+
+try:  # QA tooling: installed with requirements-dev.txt, not needed to run the application
+    import psutil
+except ImportError:  # pragma: no cover - depends on the environment
+    psutil = None
 
 from feedback.ai.client import LLMClient, MockProvider
 from feedback.models import AnalysisRun, CustomerMessage, Issue, MessageAnalysis
@@ -89,6 +93,8 @@ class Command(BaseCommand):
         path = Path(subset)
         if not path.exists():
             raise CommandError(f"{path} not found; run scripts/prepare_dataset.py first")
+        if psutil is None:
+            raise CommandError("The benchmark needs psutil: pip install -r requirements-dev.txt")
         proc = psutil.Process(os.getpid())
         result = {"generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
                   "environment": self.environment(), "notes": []}

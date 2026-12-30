@@ -24,16 +24,16 @@ import re
 from collections import Counter
 from dataclasses import dataclass, field
 
-from feedback.services.imports import redact_pii
+from feedback.redaction import EMAIL_RE, PHONE_RE, is_phone_like, redact_pii
 
 _SECRET_RE = re.compile(r"(?i)\b(password|passcode|pin|cvv|cvc)\b(\s*(?:is|=|:)\s*)(\S+)")
-_EMAIL_RE = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+")
+_EMAIL_RE = EMAIL_RE
 _URL_RE = re.compile(r"https?://\S+|\bwww\.\S+")
 _HANDLE_RE = re.compile(r"(?<![\w@])@\w+")
 _CARD_RE = re.compile(r"(?<!\d)(?:\d[ -]?){12,18}\d(?!\d)")
 _OCTET = r"(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)"
 _IP_RE = re.compile(rf"(?<![\w.])(?:{_OCTET}\.){{3}}{_OCTET}(?![\w.])")
-_PHONE_RE = re.compile(r"(?<!\w)\+?\d[\d\s().-]{7,}\d(?!\w)")
+_PHONE_RE = PHONE_RE
 _ID_RE = re.compile(r"\b(?=[A-Za-z0-9]{7,}\b)(?=(?:[A-Za-z]*\d){3,})(?=(?:\d*[A-Za-z]){2,})[A-Za-z0-9]+\b|(?<![\d.,$£€])\b\d{7,8}\b(?![.,]\d)")
 _ADDRESS_RE = re.compile(r"\b\d{1,5}\s+(?:[A-Z][a-z]+\s+){1,3}(?:Street|St|Avenue|Ave|Road|Rd|Lane|Ln|Drive|Dr|Boulevard|Blvd|Way|Court|Ct)\b\.?")
 _NAME_WORD = r"[A-Z][a-z'’-]+"
@@ -85,8 +85,7 @@ def redact(text: str) -> RedactionResult:
     s = sub(_HANDLE_RE, "@user", s, "handle")
     s = sub(_CARD_RE, "[card]", s, "card")
     s = sub(_IP_RE, "[ip]", s, "ip")
-    s = _PHONE_RE.sub(lambda m: (counts.update(["phone"]), "[phone]")[1]
-                      if sum(c.isdigit() for c in m.group()) >= 9 else m.group(), s)
+    s = _PHONE_RE.sub(lambda m: (counts.update(["phone"]), "[phone]")[1] if is_phone_like(m.group()) else m.group(), s)
     s = sub(_ID_RE, "[id]", s, "id")
     s = sub(_ADDRESS_RE, "[address]", s, "address")
     for rx in _NAME_RES:

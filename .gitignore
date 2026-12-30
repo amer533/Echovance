@@ -13,7 +13,12 @@ data/*
 !data/sample/
 
 # --- local reports and generated benchmark/evaluation output (not part of the code submission) ---
-docs/
+# Only the aggregate-only evaluation summary (evaluate_ai --summary-out: no text, ids or names) may be
+# committed; full results and data/eval/evaluation_errors.csv contain message ids/text and stay local.
+docs/*
+!docs/results/
+docs/results/*
+!docs/results/evaluation_summary.json
 
 # --- python / django ---
 .venv/

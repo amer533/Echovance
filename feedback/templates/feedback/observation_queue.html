@@ -1,0 +1,22 @@
+{% extends "feedback/base.html" %}
+{% block title %}Observation review{% endblock %}
+{% block content %}
+<div class="page-head"><div><h1>Observation review</h1>
+  <p class="secondary">Each problem or request the model reported is one observation with its own decision. Accepted observations are counted even when another observation of the same message is still pending; pending, taxonomy-gap and insufficient-context observations stay visible here and are not counted.</p></div></div>
+<div class="grid grid-2">
+<section class="card">
+  <nav class="tabs" aria-label="Decision">{% for v, l in decisions %}<a href="?decision={{ v }}&amp;mapping={{ mapping }}" {% if decision == v %}aria-current="true"{% endif %}>{{ l }}</a>{% endfor %}</nav>
+  <nav class="tabs" aria-label="Mapping"><a href="?decision={{ decision }}" {% if not mapping %}aria-current="true"{% endif %}>All mappings</a>{% for v, l in mappings %}<a href="?decision={{ decision }}&amp;mapping={{ v }}" {% if mapping == v %}aria-current="true"{% endif %}>{{ l }}</a>{% endfor %}</nav>
+  {% for o in page %}
+    <p class="small secondary" style="margin:12px 0 4px"><a href="{% url 'message-detail' o.message_id %}">tweet {{ o.message.source_message_id }}</a> · {{ o.message.created_at|date:"j M Y" }} · analysis #{{ o.analysis_id }} ({{ o.analysis.get_status_display }})</p>
+    <div class="quote small">{{ o.message.text }}</div>
+    {% include "feedback/partials/observation.html" with o=o next=request.get_full_path %}
+  {% empty %}<p class="empty">No observations in this view.</p>{% endfor %}
+  {% include "feedback/partials/pagination.html" with query=query %}
+</section>
+<section class="card" aria-labelledby="guide-h"><h2 id="guide-h">Decision guide <span class="mono small">{{ guide_version }}</span></h2>
+  <p class="small muted">The same rules are given to the model (extract-v5). Examples are invented.</p>
+  {% for r in guide %}<h3 class="small" style="margin:10px 0 2px">{{ r.title }}</h3><p class="small secondary" style="margin:0">{{ r.reviewer }}</p>{% endfor %}
+</section>
+</div>
+{% endblock %}

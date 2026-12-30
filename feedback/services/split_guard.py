@@ -9,28 +9,21 @@ Guards:
   - no prompt may contain dataset text from either split (8-word overlap check), so reviewed examples
     cannot leak into extraction/evaluation prompts as few-shot examples.
 Reading the evaluation file here only serves these integrity checks; its texts are never used as input.
+Where the split files are read from is decided in services/splits.py.
 """
 from __future__ import annotations
 
-import csv
 import re
-from pathlib import Path
 
-from django.conf import settings
+from . import splits
 
 NGRAM = 8
-
-
-def _split_path(name: str) -> Path:
-    return Path(settings.BASE_DIR) / "data" / "eval" / name
+_KIND = {file: kind for kind, file in splits.FILES.items()}
 
 
 def _rows(name: str) -> list[dict]:
-    path = _split_path(name)
-    if not path.exists():
-        return []
-    with path.open(newline="", encoding="utf-8") as f:
-        return list(csv.DictReader(f))
+    """Rows of a split file by file name (location resolved by services/splits.py)."""
+    return splits.rows(_KIND[name])
 
 
 def dev_ids() -> set[int]:

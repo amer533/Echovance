@@ -1,0 +1,32 @@
+{# One extract-v5 observation with its decision. Needs: o, issue_keys, can_run_pipeline, next (redirect path). #}
+<div class="card" style="margin-bottom:10px;box-shadow:none" data-testid="observation" data-decision="{{ o.decision }}">
+  <p class="small" style="margin:0">#{{ o.index }} ·
+    {% if o.decision == 'accepted' %}<span class="badge badge-good">{% if o.decision_source == 'auto' %}accepted automatically{% else %}accepted by reviewer{% endif %}</span>
+    {% elif o.decision == 'pending' %}<span class="badge badge-warn">pending review</span>
+    {% else %}<span class="badge badge-bad">rejected{% if o.decision_source == 'human' %} by reviewer{% endif %}</span>{% endif %}
+    <span class="badge">{{ o.get_mapping_display }}</span>
+    {% if o.proposed_key %}<span class="mono">{{ o.proposed_key }}</span> (model proposal){% else %}<span class="muted">no valid key proposed</span>{% endif %}
+    {% if o.issue_id %} · counted as <a href="{% url 'issue-detail' o.issue_id %}" class="mono">{{ o.issue.key }}</a>{% endif %}
+    · {{ o.basis|default:"—" }}</p>
+  {% if o.decision == 'accepted' and o.decision_source == 'auto' %}<p class="small muted" style="margin:2px 0">Passed the automatic acceptance policy. Not human-verified; a verbatim quote and a valid category do not prove the category is right.</p>{% endif %}
+  <p class="small secondary" style="margin:4px 0">{{ o.description }}</p>
+  <div class="quote small">“{{ o.evidence_text }}”{% if o.evidence_start is None %} <span class="badge badge-bad">quote not found in the message</span>{% endif %}</div>
+  {% if o.decision == 'accepted' and o.decision_source == 'human' and o.accepted_evidence_text and o.accepted_evidence_text != o.evidence_text %}<div class="quote small" data-testid="reviewed-evidence">Reviewed evidence: “{{ o.accepted_evidence_text }}”</div>{% endif %}
+  {% if o.reasons %}<p class="small" style="margin:4px 0">Reasons: <span class="mono">{{ o.reasons|join:", " }}</span></p>{% endif %}
+  {% if o.decision_source == 'human' %}<p class="small muted" style="margin:0">{{ o.decided_by.username|default:"(deleted user)" }}, {{ o.decided_at|date:"j M Y H:i" }}: “{{ o.decision_note }}”</p>{% endif %}
+  {% if can_run_pipeline and o.analysis.is_current %}
+  <details style="margin-top:6px"><summary class="small">Review this observation</summary>
+    <form method="post" action="{% url 'observation-decide' o.pk %}" style="margin-top:6px">{% csrf_token %}
+      <input type="hidden" name="next" value="{{ next }}">
+      <div class="grid grid-3">
+        <div class="field"><label for="key-{{ o.pk }}">Issue (accept only)</label>
+          <select id="key-{{ o.pk }}" name="issue_key"><option value="">{% if o.decision == 'accepted' and o.issue_id %}keep current ({{ o.issue.key }}){% else %}model proposal{% if o.proposed_key %} ({{ o.proposed_key }}){% endif %}{% endif %}</option>{% for k in issue_keys %}<option value="{{ k }}">{{ k }}</option>{% endfor %}</select></div>
+        <div class="field"><label for="ev-{{ o.pk }}">Evidence (exact quote; blank = {% if o.decision == 'accepted' and o.accepted_evidence_text %}keep current quote{% else %}model quote{% endif %})</label><input id="ev-{{ o.pk }}" type="text" name="evidence" maxlength="300"></div>
+        <div class="field"><label for="why-{{ o.pk }}">Reason (required)</label><input id="why-{{ o.pk }}" type="text" name="reason" maxlength="500" required></div>
+      </div>
+      <button class="btn btn-good" type="submit" name="decision" value="accepted">Accept</button>
+      <button class="btn" type="submit" name="decision" value="rejected">Reject</button>
+      <span class="help">Choosing a broad “.other” bucket is allowed with real evidence and a reason; it is recorded as such.</span>
+    </form></details>
+  {% endif %}
+</div>

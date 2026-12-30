@@ -1,0 +1,23 @@
+{% extends "feedback/base.html" %}
+{% block title %}Discovery queue{% endblock %}
+{% block content %}
+<div class="page-head"><div><p class="small"><a href="{% url 'clusters' %}">← Problem groups</a></p><h1>Discovery queue</h1>
+  <p class="secondary">Accepted observations not yet in a problem group, and intelligible <strong>taxonomy-gap</strong> observations (pending, not counted). Suggested groups come from a local lexical similarity (<span class="mono">{{ policy }}</span>, shown from score {{ min_score }}): a score is <strong>not</strong> evidence that two reports describe the same problem, and nothing is assigned or created automatically.</p></div></div>
+<section class="card">
+  {% for r in rows %}
+    <div class="card" style="margin-bottom:12px;box-shadow:none" data-testid="discovery-item">
+      <p class="small secondary" style="margin:0"><a href="{% url 'message-detail' r.o.message_id %}">tweet {{ r.o.message.source_message_id }}</a> · {{ r.o.message.created_at|date:"j M Y" }} · <span class="badge">{{ r.o.get_mapping_display }}</span> <span class="badge">{{ r.o.decision }}</span> · bucket <span class="mono">{{ r.s.bucket|default:"—" }}</span></p>
+      <p class="small" style="margin:4px 0">{{ r.o.description }}</p><div class="quote small">“{{ r.o.evidence_text }}”</div>
+      {% if r.s.candidates %}<p class="small" style="margin:6px 0 2px">Lexical candidates ({{ r.s.policy }}):</p>
+        {% for cand in r.s.candidates %}<div class="small">{{ cand.title }} <span class="badge">{{ cand.state }}</span> score {{ cand.score|floatformat:2 }}
+          {% if is_manager %}<form class="inline" method="post" action="{% url 'cluster-change' cand.cluster_id %}">{% csrf_token %}<input type="hidden" name="op" value="assign"><input type="hidden" name="observation" value="{{ r.o.pk }}"><input type="hidden" name="score" value="{{ cand.score }}"><input type="hidden" name="next" value="{{ request.get_full_path }}"><button class="btn" type="submit">Assign after review</button></form>{% endif %}</div>{% endfor %}
+      {% else %}<p class="small muted" style="margin:6px 0 2px">No similar group: proposed as a new group.</p>{% endif %}
+      {% if is_manager and r.s.bucket %}<form method="post" action="{% url 'cluster-create' %}" style="margin-top:6px">{% csrf_token %}<input type="hidden" name="observation" value="{{ r.o.pk }}">
+        <div class="grid grid-2"><div class="field"><label for="t-{{ r.o.pk }}">New candidate group title</label><input id="t-{{ r.o.pk }}" type="text" name="title" maxlength="160" required></div>
+        <div class="field"><label for="n-{{ r.o.pk }}">Note</label><input id="n-{{ r.o.pk }}" type="text" name="note" maxlength="300"></div></div>
+        <button class="btn" type="submit">Create candidate group with this observation</button></form>{% endif %}
+    </div>
+  {% empty %}<p class="empty">Nothing to group.</p>{% endfor %}
+  {% include "feedback/partials/pagination.html" %}
+</section>
+{% endblock %}

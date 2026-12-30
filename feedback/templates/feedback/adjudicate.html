@@ -1,0 +1,27 @@
+{% extends "feedback/base.html" %}
+{% block title %}Adjudication{% endblock %}
+{% block content %}
+<div class="page-head"><div><h1>Adjudicate disagreeing labels</h1>
+  <p class="secondary">Managers only. Held-out messages whose independent labels disagree. You see the message and the <strong>human</strong> labels; model output is deliberately <strong>not shown</strong>. Your decision is stored separately; the independent labels stay unchanged and are still used for inter-annotator agreement. {{ remaining }} message{{ remaining|pluralize }} awaiting adjudication.</p></div></div>
+{% if msg %}
+<section class="card" aria-label="Message to adjudicate">
+  <p class="small muted">Evaluation message · {{ msg.created_at|date:"j M Y H:i" }} UTC</p>
+  <div class="quote">{{ msg.text }}</div>
+  <div class="table-wrap"><table aria-label="Independent human labels">
+    <thead><tr><th scope="col">Annotator</th><th scope="col">Message type</th><th scope="col">Issue keys</th><th scope="col">Notes</th></tr></thead>
+    <tbody>{% for lab in labels %}<tr><td>Annotator {{ lab.n }}</td><td>{{ lab.message_type }}</td><td>{% for k in lab.issue_keys %}<code>{{ k }}</code>{% if not forloop.last %}, {% endif %}{% empty %}—{% endfor %}</td><td>{{ lab.notes|default:"—" }}</td></tr>{% endfor %}</tbody>
+  </table></div>
+  <form method="post">{% csrf_token %}<input type="hidden" name="message" value="{{ msg.pk }}">
+    <fieldset class="field" style="border:0;padding:0"><legend><strong>Adjudicated message type</strong></legend>{{ form.message_type }}</fieldset>
+    <div class="field">{{ form.issue_keys.label_tag }}{{ form.issue_keys }}<span class="help">Only for complaints and feature requests.</span></div>
+    <div class="field">{{ form.notes.label_tag }}{{ form.notes }}</div>
+    <button class="btn btn-primary" type="submit">Save adjudication</button>
+  </form>
+</section>
+<details class="card" style="margin-top:16px"><summary>Taxonomy reference</summary>
+  {% for code, c in taxonomy.items %}<p class="small"><strong>{{ c.label }}</strong> (<code>{{ code }}</code>): {% for sub, d in c.subtypes.items %}{{ sub }} — {{ d }}{% if not forloop.last %}; {% endif %}{% endfor %}</p>{% endfor %}
+</details>
+{% else %}
+<section class="card"><p class="empty">No disagreements are waiting for adjudication.</p></section>
+{% endif %}
+{% endblock %}

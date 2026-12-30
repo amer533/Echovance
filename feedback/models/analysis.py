@@ -4,6 +4,34 @@ from django.db import models
 from .messages import CustomerMessage
 
 
+class ExtractionConfig(models.Model):
+    """Immutable identity of one extraction configuration (feedback/ai/identity.py builds it).
+
+    `definition` is canonical, non-secret configuration data (provider, configured model, prompt version and hash,
+    schema hash, taxonomy version and hash, validator, acceptance policy, decision-guide version, preprocessing /
+    context policy); `config_hash` is the SHA-256 of its canonical JSON. No API key, credential or timestamp is
+    part of it. Analyses and jobs made before identities existed have none (NULL = legacy, unknown)."""
+
+    config_hash = models.CharField(max_length=64, unique=True)
+    definition = models.JSONField()
+    provider = models.CharField(max_length=32)
+    model_name = models.CharField(max_length=100)
+    prompt_version = models.CharField(max_length=32)
+    validator_version = models.CharField(max_length=32)
+    acceptance_policy = models.CharField(max_length=32)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    def __str__(self):
+        return f"{self.prompt_version}/{self.validator_version}/{self.acceptance_policy} {self.short_hash}"
+
+    @property
+    def short_hash(self) -> str:
+        return self.config_hash[:12]
+
+
 class AnalysisRun(models.Model):
     """One invocation of the analysis pipeline (web request or management command)."""
 
@@ -56,6 +84,10 @@ class AnalysisJob(models.Model):
     provider = models.CharField(max_length=32)
     model_name = models.CharField(max_length=100)
     prompt_version = models.CharField(max_length=32)
+    extraction_config = models.ForeignKey(ExtractionConfig, null=True, blank=True, on_delete=models.PROTECT,
+                                          related_name="jobs",
+                                          help_text="Identity the job was created for; the worker refuses any other. "
+                                                    "NULL = created before identities existed (refused).")
     is_mock = models.BooleanField(default=False)
     max_messages = models.PositiveIntegerField()
     max_requests = models.PositiveIntegerField()
@@ -102,9 +134,22 @@ class AnalysisJob(models.Model):
 class MessageAnalysis(models.Model):
     """Structured LLM extraction result for one customer message.
 
-    Unique per (message, provider, model, prompt_version) so re-running analysis is idempotent.
+    Unique per (message, extraction_config) for analyses with a configuration identity, so a validator-only or
+    policy-only change creates a NEW row and never overwrites an earlier configuration's result. Legacy rows
+    (extraction_config NULL: every analysis before extract-v5, human corrections, imported snapshots) keep the
+    original uniqueness per (message, provider, model, prompt_version).
     Only one analysis per message is `is_current`; issue counts use mentions of current analyses.
+
+    `status` is the AUTOMATIC outcome: succeeded = nothing unresolved; needs_review = at least one pending
+    observation or a message-level reason. For policy-tracked analyses `review_state` records human progress
+    (open -> complete); accepted observations create mentions even while the message needs review.
     """
+
+    class ReviewState(models.TextChoices):
+        NONE = "", "Not applicable (legacy or nothing to review)"
+        OPEN = "open", "Review open"
+        COMPLETE = "complete", "Review complete"
+
 
     class Status(models.TextChoices):
         SUCCEEDED = "succeeded", "Succeeded"
@@ -129,6 +174,19 @@ class MessageAnalysis(models.Model):
     provider = models.CharField(max_length=32)
     model_name = models.CharField(max_length=100)
     prompt_version = models.CharField(max_length=32)
+    extraction_config = models.ForeignKey(ExtractionConfig, null=True, blank=True, on_delete=models.PROTECT,
+                                          related_name="analyses", help_text="NULL = legacy (identity unknown)")
+    provider_model_id = models.CharField(max_length=100, blank=True,
+                                         help_text="Model identifier returned by the provider (blank if none)")
+    input_context = models.JSONField(null=True, blank=True,
+                                     help_text="Input preparation record: context policy, truncation, decision time")
+    review_state = models.CharField(max_length=10, choices=ReviewState.choices, default=ReviewState.NONE,
+                                    blank=True)
+    review_closed_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+                                         related_name="+")
+    review_closed_at = models.DateTimeField(null=True, blank=True)
+    review_close_note = models.CharField(max_length=500, blank=True,
+                                         help_text="Reviewer's reason when message-level review reasons were resolved")
     is_mock = models.BooleanField(help_text="True when produced by the mock test provider, not a real LLM")
     source = models.CharField(max_length=8, choices=Source.choices, default=Source.LLM, db_index=True)
     job = models.ForeignKey(AnalysisJob, null=True, blank=True, on_delete=models.SET_NULL, related_name="analyses")
@@ -145,6 +203,11 @@ class MessageAnalysis(models.Model):
     is_complaint = models.BooleanField(null=True)
     review_reasons = models.JSONField(default=list, blank=True)
     validated_output = models.JSONField(null=True, blank=True)
+    extraction_audit = models.JSONField(
+        null=True, blank=True,
+        help_text="Diagnostics only, never accepted output: sanitised model output (redacted, size-limited) with each "
+                  "aspect's original index and its accept/reject/flag decision, plus validator and prompt versions. "
+                  "NULL = not retained (every analysis before validator-2). Not exposed by the API or exports.")
     error_code = models.CharField(max_length=64, blank=True)
     error_detail = models.CharField(max_length=500, blank=True)
     attempts = models.PositiveSmallIntegerField(default=0)
@@ -165,7 +228,11 @@ class MessageAnalysis(models.Model):
         ordering = ["-created_at"]
         constraints = [
             models.UniqueConstraint(fields=["message", "provider", "model_name", "prompt_version"],
-                                    name="uniq_analysis_per_model_prompt"),
+                                    condition=models.Q(extraction_config__isnull=True),
+                                    name="uniq_legacy_analysis_per_model_prompt"),
+            models.UniqueConstraint(fields=["message", "extraction_config"],
+                                    condition=models.Q(extraction_config__isnull=False),
+                                    name="uniq_analysis_per_config"),
             models.UniqueConstraint(fields=["message"], condition=models.Q(is_current=True),
                                     name="one_current_analysis_per_message"),
         ]
@@ -173,3 +240,8 @@ class MessageAnalysis(models.Model):
 
     def __str__(self):
         return f"Analysis {self.pk} of message {self.message_id} ({self.status})"
+
+    @property
+    def is_policy_tracked(self) -> bool:
+        """True for analyses with per-observation decisions (extract-v5 / acceptance-v1 and later)."""
+        return self.extraction_config_id is not None

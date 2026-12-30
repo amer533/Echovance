@@ -21,11 +21,11 @@ def extract_text(prompt: str) -> str:
 
 
 def complaint(*aspects, mtype="complaint"):
-    return json.dumps({"message_type": mtype, "is_complaint": mtype == "complaint", "overall_sentiment": "negative",
-                       "needs_review": False, "review_reason": "",
-                       "aspects": [{"category": c, "subtype": s, "sentiment": "negative", "summary": "sum",
-                                    "evidence": e, "evidence_basis": "explicit", "related_symptoms": []}
-                                   for c, s, e in aspects]})
+    """A simulated extract-v5 reply with one known-mapping, explicit observation per (category, subtype, evidence)."""
+    return json.dumps({"message_type": mtype, "overall_sentiment": "negative", "concern": "",
+                       "observations": [{"description": "sum", "evidence": e, "basis": "explicit",
+                                         "mapping": "known_mapping", "issue_key": f"{c}.{s}", "sentiment": "negative"}
+                                        for c, s, e in aspects]})
 
 
 def test_multi_issue_message_creates_one_mention_per_issue():
@@ -39,7 +39,8 @@ def test_multi_issue_message_creates_one_mention_per_issue():
     assert keys == {"billing_subscription.unexpected_charge", "application_errors.app_crash"}
     a = m.analyses.get()
     from feedback.ai import extraction
-    assert a.is_current and a.is_mock and a.prompt_version == extraction.PROMPT_VERSION == "extract-v2"
+    assert a.is_current and a.is_mock and a.prompt_version == extraction.PROMPT_VERSION == "extract-v5"
+    assert a.extraction_config.validator_version == "validator-5"
 
 
 def test_only_customer_thread_roots_are_analysed():

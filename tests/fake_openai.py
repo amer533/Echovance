@@ -62,20 +62,18 @@ class FakeOpenAI:
                    "needs_more_information": False}
         else:
             text = self.message_text(body)
+            # extract-v5 output shape (observations with mapping and issue_key)
             if "charged twice" in text:
-                out = {"message_type": "complaint", "is_complaint": True, "overall_sentiment": "negative",
-                       "aspects": [{"category": "billing_subscription", "subtype": "unexpected_charge",
-                                    "sentiment": "negative", "summary": "Customer reports a duplicate charge.",
-                                    "evidence": "charged twice", "evidence_basis": "explicit",
-                                    "related_symptoms": []}],
-                       "needs_review": False, "review_reason": ""}
+                out = {"message_type": "complaint", "overall_sentiment": "negative", "concern": "",
+                       "observations": [{"description": "Customer reports a duplicate charge.",
+                                         "evidence": "charged twice", "basis": "explicit", "mapping": "known_mapping",
+                                         "issue_key": "billing_subscription.unexpected_charge",
+                                         "sentiment": "negative"}]}
             elif "student" in text:
-                out = {"message_type": "complaint", "is_complaint": True, "overall_sentiment": "negative",
-                       "aspects": [{"category": "billing_subscription", "subtype": "student_plan",
-                                    "sentiment": "negative", "summary": "Student discount problem.",
-                                    "evidence": "student", "evidence_basis": "explicit", "related_symptoms": []}],
-                       "needs_review": False, "review_reason": ""}
+                out = {"message_type": "complaint", "overall_sentiment": "negative", "concern": "",
+                       "observations": [{"description": "Student discount problem.", "evidence": "student",
+                                         "basis": "explicit", "mapping": "known_mapping",
+                                         "issue_key": "billing_subscription.student_plan", "sentiment": "negative"}]}
             else:
-                out = {"message_type": "question", "is_complaint": False, "overall_sentiment": "neutral",
-                       "aspects": [], "needs_review": False, "review_reason": ""}
+                out = {"message_type": "question", "overall_sentiment": "neutral", "observations": [], "concern": ""}
         return httpx.Response(200, json=chat_completion(json.dumps(out), model=body["model"]))

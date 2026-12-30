@@ -52,6 +52,7 @@ class ProviderReply:
     input_tokens: int | None = None
     output_tokens: int | None = None
     total_tokens: int | None = None
+    returned_model: str = ""  # model id reported by the provider (e.g. a dated snapshot); "" when not reported
 
 
 @dataclass
@@ -67,6 +68,7 @@ class LLMResponse:
     provider_latency_ms: int = 0  # time inside provider calls only (all attempts)
     queue_wait_ms: int = 0  # budget admission incl. rate-limiter sleep (all attempts)
     total_ms: int = 0  # wall time of complete_json (wait + provider + retry backoff + parsing)
+    returned_model: str = ""  # as reported by the provider; never inferred from the configured alias
 
 
 class RequestGuard(Protocol):
@@ -115,6 +117,12 @@ class OpenAIProvider:
             http_client = httpx.Client(transport=transport)
         self._client = openai.OpenAI(api_key=api_key, base_url=base_url, timeout=timeout, max_retries=0,
                                      http_client=http_client)
+
+    def request_parameters(self) -> dict:
+        """Generation-affecting request parameters exactly as `call` sends them (part of the configuration
+        identity, ai/identity.py). No credentials or endpoints."""
+        return {"temperature": "omitted" if self.temperature is None else float(self.temperature),
+                "max_output_tokens": int(self.max_output_tokens), "response_format": "json_schema strict"}
 
     def _error(self, exc) -> LLMError:
         oa = self._openai
@@ -165,7 +173,8 @@ class OpenAIProvider:
         return ProviderReply(choice.message.content or "",
                              usage.prompt_tokens if usage else None,
                              usage.completion_tokens if usage else None,
-                             usage.total_tokens if usage else None)
+                             usage.total_tokens if usage else None,
+                             returned_model=str(getattr(resp, "model", "") or "")[:100])
 
 
 class MockProvider:
@@ -181,6 +190,10 @@ class MockProvider:
     def __init__(self, model: str = "mock-keyword-v2", responder: Callable[[str, str], object] | None = None):
         self.model = model
         self.responder = responder
+
+    @staticmethod
+    def request_parameters() -> dict:
+        return {"kind": "local deterministic test double (no sampling)"}
 
     def call(self, system: str, user: str, schema_name: str, schema: dict) -> ProviderReply:
         if self.responder is not None:
@@ -292,7 +305,8 @@ class LLMClient:
             raise err
         return LLMResponse(data=data, provider=self.provider.name, model=self.provider.model,
                            is_mock=self.provider.is_mock, latency_ms=t["total_ms"], attempts=attempts,
-                           input_tokens=reply.input_tokens, output_tokens=reply.output_tokens, **t)
+                           input_tokens=reply.input_tokens, output_tokens=reply.output_tokens,
+                           returned_model=reply.returned_model, **t)
 
 
 def get_llm_client() -> LLMClient:
