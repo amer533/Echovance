@@ -1,3 +1,7 @@
 # Data files are stored and checked out byte-for-byte (no line-ending conversion), so checksums in
 # data/spotifycares_public/manifest.json and multi-line CSV fields are identical on every platform.
 data/** -text
+# Prompt templates are sent byte-for-byte (their hash is part of request fingerprints): always LF.
+feedback/ai/prompts/*.md text eol=lf
+# Cohort manifests record file hashes that create_job prints: keep them byte-for-byte too.
+cohorts/** -text

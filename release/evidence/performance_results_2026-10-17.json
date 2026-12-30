@@ -1,0 +1,154 @@
+{
+  "generated_at": "2026-10-17T12:37:33+00:00",
+  "environment": {
+    "os": "Windows-11-10.0.26200-SP0",
+    "cpu": "Intel64 Family 6 Model 186 Stepping 3, GenuineIntel",
+    "logical_cpus": 12,
+    "ram_gb": 15.7,
+    "python": "3.12.3",
+    "django": "5.1.15",
+    "database_vendor": "postgresql",
+    "database_version": "PostgreSQL 16.14, compiled by Visual C++ build 1944, 64-bit",
+    "existing_rows": {
+      "messages": 8000,
+      "analyses": 13
+    }
+  },
+  "notes": [
+    "All benchmark writes were rolled back; the database is unchanged."
+  ],
+  "external_llm": {
+    "status": "not measured",
+    "reason": "No requests to a real LLM provider are logged."
+  },
+  "import": {
+    "rows": 8000,
+    "file_bytes": 1606773,
+    "accepted": 8000,
+    "seconds": 7.143,
+    "rows_per_second": 1120.0,
+    "python_peak_alloc_mb": 31.92,
+    "rss_delta_mb": 22.2,
+    "rss_after_mb": 94.1,
+    "reimport": {
+      "duplicates": 8000,
+      "accepted": 0,
+      "seconds": 0.597
+    }
+  },
+  "local_analysis": {
+    "provider": "mock (no network)",
+    "per_message": {
+      "n": 500,
+      "mean_ms": 14.41,
+      "min_ms": 6.32,
+      "max_ms": 60.97,
+      "p50_ms": 12.94,
+      "p95_ms": 25.71
+    },
+    "meaning": "Local processing per message excluding external LLM time: prompt construction, JSON parsing, schema/evidence validation, grouping and DB persistence."
+  },
+  "trend_detection": {
+    "windows": 5,
+    "per_window": {
+      "n": 5,
+      "mean_ms": 1568.25,
+      "min_ms": 1495.86,
+      "max_ms": 1683.4,
+      "note": "fewer than 20 samples: percentiles not reported"
+    }
+  },
+  "http": {
+    "method": "Django test client, in-process (excludes network and web server)",
+    "endpoints": {
+      "GET / (dashboard page)": {
+        "n": 30,
+        "mean_ms": 662.93,
+        "min_ms": 127.32,
+        "max_ms": 3418.33,
+        "p50_ms": 143.14,
+        "p95_ms": 3314.95
+      },
+      "GET /messages/ (page)": {
+        "n": 30,
+        "mean_ms": 43.05,
+        "min_ms": 31.45,
+        "max_ms": 71.36,
+        "p50_ms": 41.35,
+        "p95_ms": 60.07
+      },
+      "GET /issues/ (page)": {
+        "n": 30,
+        "mean_ms": 26.33,
+        "min_ms": 19.51,
+        "max_ms": 40.56,
+        "p50_ms": 25.49,
+        "p95_ms": 31.01
+      },
+      "GET /api/dashboard/summary/": {
+        "n": 30,
+        "mean_ms": 142.85,
+        "min_ms": 114.58,
+        "max_ms": 231.51,
+        "p50_ms": 138.52,
+        "p95_ms": 191.69
+      },
+      "GET /api/messages/": {
+        "n": 30,
+        "mean_ms": 12.39,
+        "min_ms": 8.96,
+        "max_ms": 16.94,
+        "p50_ms": 12.21,
+        "p95_ms": 16.59
+      },
+      "GET /api/issues/": {
+        "n": 30,
+        "mean_ms": 16.62,
+        "min_ms": 10.27,
+        "max_ms": 58.98,
+        "p50_ms": 14.51,
+        "p95_ms": 23.59
+      },
+      "GET /api/alerts/": {
+        "n": 30,
+        "mean_ms": 7.52,
+        "min_ms": 4.49,
+        "max_ms": 11.05,
+        "p50_ms": 7.24,
+        "p95_ms": 10.34
+      },
+      "GET /api/actions/": {
+        "n": 30,
+        "mean_ms": 6.89,
+        "min_ms": 4.89,
+        "max_ms": 10.39,
+        "p50_ms": 6.75,
+        "p95_ms": 8.72
+      },
+      "GET /api/issues/{id}/": {
+        "n": 30,
+        "mean_ms": 62.16,
+        "min_ms": 48.21,
+        "max_ms": 92.47,
+        "p50_ms": 59.72,
+        "p95_ms": 87.04
+      },
+      "GET /issues/{id}/ (page)": {
+        "n": 30,
+        "mean_ms": 86.99,
+        "min_ms": 67.52,
+        "max_ms": 118.34,
+        "p50_ms": 83.81,
+        "p95_ms": 115.69
+      },
+      "GET /api/messages/{id}/": {
+        "n": 30,
+        "mean_ms": 24.39,
+        "min_ms": 12.33,
+        "max_ms": 46.78,
+        "p50_ms": 21.42,
+        "p95_ms": 39.96
+      }
+    }
+  }
+}

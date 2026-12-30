@@ -42,3 +42,14 @@ def api(db):
 def manager_api(api, manager):
     api.force_authenticate(manager)
     return api
+
+
+@pytest.fixture
+def tiny_cohort(db, settings, tmp_path, monkeypatch):
+    """A deliberate synthetic cohort: 2 dev ids, 3 held-out messages (custom, non-official)."""
+    msgs = [factories.message(text=f"SYNTHETIC-TEXT-{i} is a question?") for i in range(3)]
+    settings.EVALUATION = {"SPLITS_DIR": str(tmp_path / "splits")}
+    factories.write_split(tmp_path / "splits", "dev_examples.csv", [1, 2])
+    factories.write_split(tmp_path / "splits", "eval_sample.csv", [m.source_message_id for m in msgs])
+    monkeypatch.setattr("feedback.services.split_guard.current_prompts", lambda: {"p": "clean prompt"})
+    return msgs

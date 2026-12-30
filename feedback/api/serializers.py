@@ -2,8 +2,10 @@ from django.contrib.auth import get_user_model
 from rest_framework import serializers
 
 from feedback import taxonomy
-from feedback.models import (ActionEvent, ActionItem, AnalysisJob, AnalysisRun, CustomerMessage, GroupingSuggestion,
-                             ImportBatch, Issue, IssueAlert, IssueMention, MessageAnalysis)
+from feedback.models import (ActionEvent, ActionItem, AnalysisJob, AnalysisRun, ClusterEvent, ClusterMembership,
+                             CustomerMessage, ExtractionConfig, ExtractionObservation, GroupingSuggestion, ImportBatch,
+                             Issue, IssueAlert, IssueMention, MessageAnalysis, ObservationDecision, ProblemCluster,
+                             TrendDetectionRun)
 
 User = get_user_model()
 
@@ -48,7 +50,13 @@ class IssueMentionSerializer(serializers.ModelSerializer):
 
 
 class MessageAnalysisSerializer(serializers.ModelSerializer):
+    """Explicit allow-list: the diagnostic `extraction_audit` and `input_context` are never exposed. The extract-v5
+    fields are additive (legacy analyses report zero observation counts and an empty configuration)."""
     mentions = IssueMentionSerializer(many=True, read_only=True)
+    extraction_config_hash = serializers.CharField(source="extraction_config.config_hash", read_only=True, default="")
+    acceptance_policy = serializers.CharField(source="extraction_config.acceptance_policy", read_only=True,
+                                              default="")
+    observation_counts = serializers.SerializerMethodField()
 
     class Meta:
         model = MessageAnalysis
@@ -56,7 +64,14 @@ class MessageAnalysisSerializer(serializers.ModelSerializer):
                   "redaction", "status", "is_current",
                   "message_type", "is_complaint", "review_reasons", "validated_output", "error_code",
                   "error_detail", "attempts", "latency_ms", "input_tokens", "output_tokens", "created_at",
-                  "mentions"]
+                  "mentions", "extraction_config_hash", "acceptance_policy", "provider_model_id", "review_state",
+                  "observation_counts"]
+
+    def get_observation_counts(self, obj) -> dict:
+        out = {"accepted": 0, "pending": 0, "rejected": 0}
+        for o in obj.observations.all():
+            out[o.decision] += 1
+        return out
 
 
 class CustomerMessageSerializer(serializers.ModelSerializer):
@@ -260,3 +275,155 @@ class ActionUpdateSerializer(serializers.Serializer):
             raise serializers.ValidationError(
                 "Send exactly one change: 'status' (+note), 'assignee' (+due_date), or 'title'/'description'.")
         return attrs
+
+
+# ------------------------------------------------------------------ extract-v5: observations, clusters, trend runs
+class ExtractionConfigSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = ExtractionConfig
+        fields = ["id", "config_hash", "provider", "model_name", "prompt_version", "validator_version",
+                  "acceptance_policy", "definition", "created_at"]
+        read_only_fields = fields
+
+
+class ObservationDecisionSerializer(serializers.ModelSerializer):
+    actor = UserRefSerializer(read_only=True)
+
+    class Meta:
+        model = ObservationDecision
+        fields = ["id", "actor", "from_decision", "to_decision", "before", "after", "reason", "created_at"]
+        read_only_fields = fields
+
+
+class ObservationSerializer(serializers.ModelSerializer):
+    """Explicit allow-list. `decision` = current decision; `auto_decision` = what the automatic policy decided
+    ("accepted" there means passed the configured policy, not human-verified)."""
+    proposed_key = serializers.CharField(read_only=True)
+    issue_key = serializers.CharField(source="issue.key", read_only=True, default="")
+    decided_by = UserRefSerializer(read_only=True)
+    message_source_id = serializers.IntegerField(source="message.source_message_id", read_only=True)
+
+    class Meta:
+        model = ExtractionObservation
+        fields = ["id", "analysis", "message", "message_source_id", "index", "description", "evidence_text",
+                  "evidence_start", "evidence_end", "accepted_evidence_text", "accepted_evidence_start",
+                  "accepted_evidence_end", "basis", "mapping", "proposed_key", "sentiment", "reasons",
+                  "auto_decision", "decision", "decision_source", "decided_by", "decided_at", "decision_note",
+                  "issue", "issue_key", "mention", "created_at"]
+        read_only_fields = fields
+
+
+class ObservationDetailSerializer(ObservationSerializer):
+    decisions = ObservationDecisionSerializer(many=True, read_only=True)
+
+    class Meta(ObservationSerializer.Meta):
+        fields = ObservationSerializer.Meta.fields + ["decisions"]
+        read_only_fields = fields
+
+
+class ObservationDecideSerializer(serializers.Serializer):
+    decision = serializers.ChoiceField(choices=["accepted", "rejected"])
+    reason = serializers.CharField(max_length=500)
+    issue_key = serializers.CharField(max_length=101, required=False, allow_blank=True, default="")
+    evidence = serializers.CharField(max_length=300, required=False, allow_blank=True, default="")
+
+
+class ReasonSerializer(serializers.Serializer):
+    reason = serializers.CharField(max_length=300)
+
+
+class ClusterMembershipSerializer(serializers.ModelSerializer):
+    assigned_by = UserRefSerializer(read_only=True)
+    ended_by = UserRefSerializer(read_only=True)
+
+    class Meta:
+        model = ClusterMembership
+        fields = ["id", "cluster", "observation", "mention", "is_active", "method", "score", "policy_version",
+                  "assigned_by", "assigned_at", "note", "ended_by", "ended_at", "end_reason"]
+        read_only_fields = fields
+
+
+class ClusterEventSerializer(serializers.ModelSerializer):
+    actor = UserRefSerializer(read_only=True)
+
+    class Meta:
+        model = ClusterEvent
+        fields = ["id", "cluster", "action", "actor", "details", "created_at"]
+        read_only_fields = fields
+
+
+class ProblemClusterSerializer(serializers.ModelSerializer):
+    issue_key = serializers.CharField(source="issue.key", read_only=True)
+    code = serializers.CharField(read_only=True)
+    created_by = UserRefSerializer(read_only=True)
+    accepted_by = UserRefSerializer(read_only=True)
+    trusted = serializers.SerializerMethodField()
+
+    class Meta:
+        model = ProblemCluster
+        fields = ["id", "code", "issue", "issue_key", "title", "description", "state", "trusted", "origin",
+                  "merged_into", "provenance", "created_by", "created_at", "accepted_by", "accepted_at"]
+        read_only_fields = fields
+
+    def get_trusted(self, obj) -> bool:
+        return obj.state == ProblemCluster.State.ACCEPTED
+
+
+class ProblemClusterDetailSerializer(ProblemClusterSerializer):
+    memberships = ClusterMembershipSerializer(many=True, read_only=True)
+    events = ClusterEventSerializer(many=True, read_only=True)
+
+    class Meta(ProblemClusterSerializer.Meta):
+        fields = ProblemClusterSerializer.Meta.fields + ["memberships", "events"]
+        read_only_fields = fields
+
+
+class ClusterCreateSerializer(serializers.Serializer):
+    issue = serializers.PrimaryKeyRelatedField(queryset=Issue.objects.all())
+    title = serializers.CharField(max_length=160)
+    description = serializers.CharField(max_length=1000, required=False, allow_blank=True, default="")
+    observation = serializers.PrimaryKeyRelatedField(queryset=ExtractionObservation.objects.all(), required=False,
+                                                     allow_null=True, default=None)
+    accept = serializers.BooleanField(default=False)
+    note = serializers.CharField(max_length=300, required=False, allow_blank=True, default="")
+
+
+class ClusterAssignSerializer(serializers.Serializer):
+    observation = serializers.PrimaryKeyRelatedField(queryset=ExtractionObservation.objects.all(), required=False,
+                                                     allow_null=True, default=None)
+    mention = serializers.PrimaryKeyRelatedField(queryset=IssueMention.objects.all(), required=False,
+                                                 allow_null=True, default=None)
+    score = serializers.FloatField(required=False, allow_null=True, default=None, min_value=0, max_value=1)
+    note = serializers.CharField(max_length=300, required=False, allow_blank=True, default="")
+
+
+class ClusterMergeSerializer(serializers.Serializer):
+    target = serializers.PrimaryKeyRelatedField(queryset=ProblemCluster.objects.all())
+    reason = serializers.CharField(max_length=300)
+
+
+class ClusterRemoveSerializer(serializers.Serializer):
+    membership = serializers.PrimaryKeyRelatedField(queryset=ClusterMembership.objects.all())
+    reason = serializers.CharField(max_length=300)
+
+
+class TrendRunSerializer(serializers.ModelSerializer):
+    extraction_config_hash = serializers.CharField(source="extraction_config.config_hash", read_only=True)
+    alerts = serializers.PrimaryKeyRelatedField(many=True, read_only=True)
+
+    class Meta:
+        model = TrendDetectionRun
+        fields = ["id", "rule_version", "data_scope", "extraction_config", "extraction_config_hash", "cohort_key",
+                  "grouping_revision", "window_start", "window_end", "baseline_start", "baseline_end",
+                  "sufficient_data", "insufficient_reason", "coverage", "issue_counts", "cluster_counts", "thresholds",
+                  "input_fingerprint", "is_stale", "stale_reason", "stale_at", "created_at", "alerts"]
+        read_only_fields = fields
+
+
+class TrendRunDetectSerializer(serializers.Serializer):
+    extraction_config = serializers.SlugRelatedField(slug_field="config_hash", queryset=ExtractionConfig.objects.all(),
+                                                     help_text="Required: the configuration identity hash")
+    cohort = serializers.RegexField(r"^[A-Za-z0-9_.\-]*$", max_length=100, required=False, allow_blank=True,
+                                    default="", help_text="'' = all imported roots; or a directory name under cohorts/")
+    scope = serializers.ChoiceField(choices=["real", "demo"], default="real")
+    window_end = serializers.DateField(required=False, help_text="Exclusive end date (UTC)")

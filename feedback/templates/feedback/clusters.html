@@ -1,0 +1,17 @@
+{% extends "feedback/base.html" %}
+{% block title %}Problem groups{% endblock %}
+{% block content %}
+<div class="page-head"><div><h1>Problem groups{% if issue %} in {{ issue.key }}{% endif %}</h1>
+  <p class="secondary">A taxonomy bucket (e.g. <span class="mono">application_errors.app_crash</span>) can hold several operational problems. Groups are created and accepted by managers only; a <strong>candidate</strong> group is never counted as trusted. Counts are distinct customer roots of accepted members. Grouping revision <span class="mono">{{ revision }}</span>.</p></div>
+  <a class="btn" href="{% url 'cluster-discovery' %}">Discovery queue</a></div>
+<section class="card">
+  {% if rows %}
+  <div class="table-wrap"><table><thead><tr><th>Group</th><th>Bucket</th><th>State</th><th class="num">Active members</th><th class="num">Counted roots</th></tr></thead><tbody>
+  {% for r in rows %}<tr><td><a href="{% url 'cluster-detail' r.cluster.pk %}">{{ r.cluster.code }} {{ r.cluster.title }}</a></td><td class="mono small">{{ r.cluster.issue.key }}</td>
+    <td><span class="badge {% if r.trusted %}badge-good{% else %}badge-warn{% endif %}">{{ r.cluster.get_state_display }}</span></td>
+    <td class="num">{{ r.active_members }}</td><td class="num">{% if r.trusted %}{{ r.counted_roots }}{% else %}<span class="muted">not counted</span>{% endif %}</td></tr>{% endfor %}
+  </tbody></table></div>
+  {% else %}<p class="empty">No problem groups yet. Start from the discovery queue.</p>{% endif %}
+  {% if retired %}<h2 class="small" style="margin-top:16px">Merged / retired (history)</h2><ul class="small">{% for c in retired %}<li><a href="{% url 'cluster-detail' c.pk %}">{{ c.code }} {{ c.title }}</a> — {{ c.get_state_display }}</li>{% endfor %}</ul>{% endif %}
+</section>
+{% endblock %}

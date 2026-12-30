@@ -22,6 +22,9 @@
       <a href="{% url 'actions' %}" {% if p == 'actions' or p == 'action-detail' %}aria-current="page"{% endif %}>Actions</a>
       <a href="{% url 'jobs' %}" {% if p == 'jobs' or p == 'job-detail' %}aria-current="page"{% endif %}>AI jobs</a>
       <a href="{% url 'grouping' %}" {% if p == 'grouping' %}aria-current="page"{% endif %}>Grouping</a>
+      <a href="{% url 'observation-queue' %}" {% if p == 'observation-queue' %}aria-current="page"{% endif %}>Review</a>
+      <a href="{% url 'clusters' %}" {% if p == 'clusters' or p == 'cluster-detail' or p == 'cluster-discovery' %}aria-current="page"{% endif %}>Problems</a>
+      <a href="{% url 'trend-runs' %}" {% if p == 'trend-runs' or p == 'trend-run-detail' %}aria-current="page"{% endif %}>Trend runs</a>
       {% if can_run_pipeline %}<a href="{% url 'label' %}" {% if p == 'label' %}aria-current="page"{% endif %}>Labelling</a>{% endif %}
     </nav>
     {% endwith %}

@@ -2,7 +2,7 @@
 {% block title %}Blind labelling{% endblock %}
 {% block content %}
 <div class="page-head"><div><h1>Blind evaluation labelling</h1>
-  <p class="secondary">Independent human labels for the held-out evaluation sample. Model output is deliberately <strong>not shown</strong>. Follow the labelling rules in the README (Evaluation section). You have labelled {{ mine }} of {{ total }} messages.</p></div></div>
+  <p class="secondary">Independent human labels for the held-out evaluation sample. Model output is deliberately <strong>not shown</strong>. Follow the labelling rules in the README (Evaluation section). You have labelled {{ mine }} of {{ total }} messages.{% if can_adjudicate %} Managers: <a href="{% url 'adjudicate' %}">adjudicate disagreements</a>.{% endif %}</p></div></div>
 {% if msg %}
 <section class="card" aria-label="Message to label">
   <p class="small muted">Evaluation message · {{ msg.created_at|date:"j M Y H:i" }} UTC</p>
@@ -18,6 +18,6 @@
   {% for code, c in taxonomy.items %}<p class="small"><strong>{{ c.label }}</strong> (<code>{{ code }}</code>): {% for sub, d in c.subtypes.items %}{{ sub }} — {{ d }}{% if not forloop.last %}; {% endif %}{% endfor %}</p>{% endfor %}
 </details>
 {% else %}
-<section class="card"><p class="empty">{% if total %}You have labelled every evaluation message. Thank you. Run <code>manage.py evaluate_ai</code> once analyses from the real model exist.{% else %}The evaluation sample file (data/eval/eval_sample.csv) was not found.{% endif %}</p></section>
+<section class="card"><p class="empty">{% if total %}You have labelled every evaluation message. Thank you. Run <code>manage.py evaluate_ai</code> once analyses from the real model exist.{% else %}No held-out evaluation sample was found (see EVAL_SPLITS_DIR in the README, Evaluation section).{% endif %}</p></section>
 {% endif %}
 {% endblock %}

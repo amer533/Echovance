@@ -1,4 +1,18 @@
 -r requirements.txt
-# Development / QA only (not needed to run the application)
+# Development / QA only (not needed to run the application).
+# Reproducible install of the tested versions: pip install -r requirements-dev.txt -c constraints.txt
+
+# Tests
+pytest>=8.0,<10
+pytest-django>=4.8,<5
 # Browser regression tests: Playwright drives the locally installed Microsoft Edge (no browser download).
 playwright==1.49.1
+
+# `manage.py benchmark` (process memory / CPU figures)
+psutil>=5.9,<8
+
+# Author-side dataset preparation (scripts/prepare_dataset.py) and local report/deck builders
+pandas>=2.2,<3
+langdetect==1.0.9
+python-docx>=1.1,<2
+python-pptx>=0.6.23,<2

@@ -120,6 +120,23 @@ if not DEBUG:
     SESSION_COOKIE_SECURE = True
     CSRF_COOKIE_SECURE = True
 
+# ---- HTTPS in production (README, "Production HTTPS"). All off by default: localhost runs plain HTTP. ----
+# Redirect every HTTP request to HTTPS (SecurityMiddleware).
+SECURE_SSL_REDIRECT = env_bool("DJANGO_SECURE_SSL_REDIRECT", False)
+# HSTS: start small (e.g. 3600) and raise once HTTPS is confirmed; browsers remember it for this long.
+SECURE_HSTS_SECONDS = env_int("DJANGO_SECURE_HSTS_SECONDS", 0)
+# Only when EVERY subdomain of the domain serves HTTPS; preload additionally needs a deliberate submission.
+SECURE_HSTS_INCLUDE_SUBDOMAINS = env_bool("DJANGO_SECURE_HSTS_INCLUDE_SUBDOMAINS", False)
+SECURE_HSTS_PRELOAD = env_bool("DJANGO_SECURE_HSTS_PRELOAD", False)
+if SECURE_HSTS_PRELOAD and not (SECURE_HSTS_INCLUDE_SUBDOMAINS and SECURE_HSTS_SECONDS >= 31_536_000):
+    raise ImproperlyConfigured("DJANGO_SECURE_HSTS_PRELOAD requires DJANGO_SECURE_HSTS_INCLUDE_SUBDOMAINS=True and "
+                               "DJANGO_SECURE_HSTS_SECONDS >= 31536000.")
+# Trust X-Forwarded-Proto ONLY behind a reverse proxy you control that removes any client-sent
+# X-Forwarded-Proto and sets it itself, and only when Django cannot be reached except through that proxy.
+# Otherwise a client could claim HTTPS. Never enable it for a directly exposed server.
+if env_bool("DJANGO_TRUST_X_FORWARDED_PROTO", False):
+    SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+
 # Bounded web uploads; large raw dataset preparation happens offline in scripts/.
 CSV_MAX_UPLOAD_BYTES = env_int("CSV_MAX_UPLOAD_BYTES", 5 * 1024 * 1024)
 CSV_MAX_ROWS = env_int("CSV_MAX_ROWS", 20_000)
@@ -196,6 +213,11 @@ JOBS = {
 # Maximum messages analysed by one synchronous web/API request; bulk runs use the
 # `run_analysis` management command.
 ANALYSIS_MAX_BATCH_PER_REQUEST = env_int("ANALYSIS_MAX_BATCH_PER_REQUEST", 25)
+
+# ---- Evaluation splits (feedback/services/splits.py) ----
+# Empty: data/eval/ if it holds split files, else the published data/spotifycares_public/eval/.
+# Set: exactly that directory; a missing configured directory or file is an error, never a fallback.
+EVALUATION = {"SPLITS_DIR": env("EVAL_SPLITS_DIR", "").strip()}
 
 # ---- Trend rules (summarised in README, "Trend rules"; logic in feedback/services/trends.py) ----
 TREND_RULES = {

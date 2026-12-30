@@ -4,15 +4,21 @@ ambiguous and sarcastic complaints, split/leakage guards, and preservation of ex
 All messages here are INVENTED (they mirror patterns seen in the development-split pilot without copying
 any dataset text). Model outputs are simulated; the application-side validator is what is under test.
 """
+from functools import partial
+
 import pytest
 
 from feedback.ai import extraction
 from feedback.ai.client import LLMClient, MockProvider
-from feedback.ai.extraction import ExtractionSchemaError, validate_extraction
+from feedback.ai.extraction import ExtractionSchemaError
 from feedback.models import IssueMention, MessageAnalysis
 from feedback.services import evaluation, split_guard
 from feedback.services.analysis import AnalysisService
 from tests import factories
+
+
+# The validator rules in this file are the LEGACY ones (extract-v2..v4); extract-v5 is tested in test_extract_v5.py.
+validate_extraction = partial(extraction.validate_extraction, prompt_version="extract-v2")
 
 
 def asp(cat, sub, ev, basis="explicit", sent="negative", symptoms=(), summary="The customer reports it."):
@@ -27,16 +33,17 @@ def out(aspects, mtype="complaint", review=False, reason=""):
 
 # ------------------------------------------------------------------ prompt content
 def test_prompt_states_the_new_rules_and_schema():
-    p = extraction.SYSTEM_PROMPT
+    """The legacy (extract-v4) prompt and schema, kept unchanged as history."""
+    p = extraction.LEGACY_SYSTEM_PROMPT
     for phrase in ("INDEPENDENT problem", "related_symptoms", "evidence_basis", "Never present a cause as confirmed",
                    "service_outage: only when the customer says", "ui_change: only when the customer says",
                    "library_data_loss: only when the customer says", "Sarcasm", "Do NOT output inferred aspects",
-                   "\"other\" subtype and set needs_review true"):
+                   "needs_review: true for every \"other\" subtype"):
         assert phrase in p, phrase
-    item = extraction.OUTPUT_SCHEMA["properties"]["aspects"]["items"]
+    item = extraction.LEGACY_OUTPUT_SCHEMA["properties"]["aspects"]["items"]
     assert {"evidence_basis", "related_symptoms"} <= set(item["required"])
     assert item["properties"]["evidence_basis"]["enum"] == ["explicit", "hedged", "inferred"]
-    assert extraction.PROMPT_VERSION == "extract-v2"
+    assert extraction.LEGACY_PROMPT_VERSION == "extract-v4"
 
 
 # ------------------------------------------------------------------ symptoms vs independent issues
@@ -114,25 +121,31 @@ def test_v2_requires_evidence_basis_but_v1_payloads_still_validate():
 # ------------------------------------------------------------------ pipeline: review-flagged outputs are not counted
 @pytest.mark.django_db
 def test_hedged_outage_analysis_is_not_counted():
+    """Current pipeline (extract-v5): a hedged report stays a PENDING observation and creates no mention."""
+    from tests import v5
     m = factories.message(text="I think the web player is down, nothing plays at all")
-    payload = out([asp("playback_performance", "service_outage", "I think the web player is down", basis="hedged")])
+    payload = v5.out([v5.obs("playback_performance.service_outage", "I think the web player is down",
+                             basis="hedged")])
     AnalysisService(LLMClient(MockProvider(responder=lambda s, u: payload))).run(limit=1)
     a = m.analyses.get()
     assert a.status == "needs_review" and not IssueMention.objects.filter(message=m).exists()
-    assert a.validated_output["aspects"][0]["evidence_basis"] == "hedged"
+    o = a.observations.get()
+    assert (o.basis, o.decision, o.reasons) == ("hedged", "pending", ["hedged_report"])
 
 
 @pytest.mark.django_db
-def test_v2_reanalysis_preserves_v1_result():
-    """Existing extract-v1 analyses are kept; a v2 run adds a new row and supersedes atomically."""
+def test_new_prompt_reanalysis_preserves_v1_result():
+    """Existing extract-v1 analyses are kept; a run with the current prompt adds a new row and supersedes atomically."""
     m = factories.message(text="I was charged twice for premium")
     v1 = MessageAnalysis.objects.create(message=m, provider="mock", model_name="mock-keyword-v2",
                                         prompt_version="extract-v1", is_mock=True, source="mock", status="succeeded",
                                         is_current=True, message_type="complaint", is_complaint=True)
-    payload = out([asp("billing_subscription", "unexpected_charge", "charged twice")])
+    from tests import v5
+    payload = v5.out([v5.obs("billing_subscription.unexpected_charge", "charged twice")])
     AnalysisService(LLMClient(MockProvider(responder=lambda s, u: payload))).run(limit=5, message_ids=[m.pk])
-    assert MessageAnalysis.objects.filter(pk=v1.pk, is_current=False, prompt_version="extract-v1").exists()
-    assert m.analyses.get(is_current=True).prompt_version == "extract-v2"
+    assert MessageAnalysis.objects.filter(pk=v1.pk, is_current=False, prompt_version="extract-v1",
+                                          extraction_config=None).exists()  # history is never relabelled
+    assert m.analyses.get(is_current=True).prompt_version == "extract-v5"
 
 
 # ------------------------------------------------------------------ split / leakage guards

@@ -20,12 +20,26 @@
         <span class="badge {% if current.source == 'mock' %}badge-mock{% elif current.source == 'human' %}badge-info{% else %}badge-good{% endif %}">{{ current.get_source_display }}</span>
         {% if current.reused_from_id %}<span class="badge">reused identical result #{{ current.reused_from_id }}</span>{% endif %}</p>
       {% if current.redaction %}<p class="small muted">Redacted before sending: {% for k, v in current.redaction.items %}{{ v }} {{ k }}{% if not forloop.last %}, {% endif %}{% endfor %}.</p>{% endif %}
-      {% if current.review_reasons %}<div class="banner banner-warn small"><strong>Needs review:</strong> {{ current.review_reasons|join:"; " }}. Mentions from this analysis are not counted in issue statistics.</div>{% endif %}
+      {% if current.is_policy_tracked %}
+        <p class="small">Configuration {{ current.extraction_config.prompt_version }}/{{ current.extraction_config.validator_version }}/{{ current.extraction_config.acceptance_policy }} <span class="mono">{{ current.extraction_config.short_hash }}</span>{% if current.provider_model_id %} · provider reported model <span class="mono">{{ current.provider_model_id }}</span>{% endif %}
+          · observations: {{ obs_counts.accepted }} accepted, {{ obs_counts.pending }} pending, {{ obs_counts.rejected }} rejected{% if current.review_state %} · review {{ current.get_review_state_display|lower }}{% endif %}</p>
+        {% if current.status == 'needs_review' and current.review_state != 'complete' %}<div class="banner banner-warn small"><strong>Needs review.</strong> Accepted observations below are counted; pending ones are not until a reviewer decides.{% if message_reasons %} Message-level reasons: {{ message_reasons|join:"; " }}.{% endif %}</div>{% endif %}
+      {% elif current.review_reasons %}<div class="banner banner-warn small"><strong>Needs review:</strong> {{ current.review_reasons|join:"; " }}. Mentions from this analysis are not counted in issue statistics.</div>{% endif %}
       {% for m in mentions %}
         <div style="margin-bottom:12px"><a href="{% url 'issue-detail' m.issue_id %}"><strong>{{ m.issue.title }}</strong></a> <span class="badge {% if m.sentiment == 'negative' %}badge-bad{% elif m.sentiment == 'positive' %}badge-good{% endif %}">{{ m.sentiment }}</span>
           <p class="small secondary" style="margin:4px 0">{{ m.summary }}</p>
           <div class="quote small">“{{ m.evidence_text }}”</div></div>
       {% empty %}<p class="muted">No issue mentions recorded for this message.</p>{% endfor %}
+      {% if observations %}<h3 class="small" style="margin:12px 0 4px">Observations and decisions</h3>
+        {% for o in observations %}{% include "feedback/partials/observation.html" with o=o next=request.path %}{% endfor %}
+        {% if can_run_pipeline and current.review_state == 'open' and obs_counts.pending == 0 and message_reasons %}
+          <form method="post" action="{% url 'message-close-review' msg.pk %}">{% csrf_token %}<div class="field"><label for="close-r">Resolve the message-level reasons (reason required)</label><input id="close-r" type="text" name="reason" maxlength="500" required></div><button class="btn" type="submit">Close review</button></form>{% endif %}
+      {% endif %}
+      {% if symptom_aspects %}<h3 class="small" style="margin:12px 0 4px">Related symptoms (model paraphrase)</h3>
+        <p class="small muted" style="margin:0 0 6px">Reworded by the model, <strong>not quoted</strong> from the message and <strong>not evidence</strong>; only verbatim quotes are evidence.</p>
+        {% for a in symptom_aspects %}<div class="small" data-testid="related-symptoms" style="margin-bottom:8px"><span class="mono">{{ a.category }}.{{ a.subtype }}</span> · verbatim evidence: “{{ a.evidence }}”
+          <ul style="margin:4px 0">{% for s in a.related_symptoms %}<li><em>paraphrase:</em> {{ s }}</li>{% endfor %}</ul></div>{% endfor %}
+      {% endif %}
     {% else %}<p class="empty">Not analysed yet.</p>{% endif %}
   </section>
   <section class="card" aria-labelledby="th-h">

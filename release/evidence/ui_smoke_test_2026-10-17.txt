@@ -1,0 +1,24 @@
+PASS anonymous dashboard redirects to login
+PASS anonymous API refused
+PASS login as manager
+PASS GET /
+PASS GET /imports/
+PASS GET /messages/
+PASS GET /issues/
+PASS GET /alerts/?status=all
+PASS GET /actions/
+PASS dashboard API reports 440 conversations
+PASS dashboard tile shows the stored conversation count
+PASS at least one open alert exists
+PASS alert detail renders
+PASS proposal created as 'proposed' (origin ai)
+PASS login as viewer
+PASS viewer cannot approve
+PASS manager assigned agent1
+PASS login as agent1
+PASS assignee completed the action
+PASS audit trail complete
+PASS completing an action did not resolve the issue
+PASS manager acknowledged alert
+
+22 checks passed

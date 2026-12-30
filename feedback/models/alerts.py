@@ -3,7 +3,9 @@ from datetime import timedelta
 from django.conf import settings
 from django.db import models
 
+from .analysis import ExtractionConfig
 from .issues import Issue, IssueMention
+from .trend_runs import TrendDetectionRun
 
 
 class IssueAlert(models.Model):
@@ -34,6 +36,16 @@ class IssueAlert(models.Model):
     stale_reason = models.CharField(max_length=300, blank=True)
     stale_at = models.DateTimeField(null=True, blank=True)
     superseded_by = models.ForeignKey("self", null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
+    # trend-v2 only (NULL / '' for trend-v1 alerts, which keep their original meaning)
+    extraction_config = models.ForeignKey(ExtractionConfig, null=True, blank=True, on_delete=models.PROTECT,
+                                          related_name="alerts")
+    cohort_key = models.CharField(max_length=120, blank=True, default="")
+    fingerprint_format = models.CharField(
+        max_length=24, blank=True, default="",
+        help_text="'' = trend-v1 or first trend-v2 format (current-window inputs only); 'alert-fp-v2' = current AND "
+                  "baseline populations, counts, configuration, cohort and rules")
+    detection_run = models.ForeignKey(TrendDetectionRun, null=True, blank=True, on_delete=models.PROTECT,
+                                      related_name="alerts", help_text="Snapshot that created this alert (trend-v2)")
     window_start = models.DateTimeField()
     window_end = models.DateTimeField()
     baseline_start = models.DateTimeField()
@@ -59,10 +71,22 @@ class IssueAlert(models.Model):
     class Meta:
         ordering = ["-window_end", "-current_count"]
         constraints = [
+            # trend-v1 (no configuration identity): the original rules, unchanged for every existing alert
             models.UniqueConstraint(fields=["issue", "window_start", "window_end", "rule_version", "data_scope",
-                                            "revision"], name="uniq_alert_issue_window_rule_scope_rev"),
+                                            "revision"], condition=models.Q(extraction_config__isnull=True),
+                                    name="uniq_alert_issue_window_rule_scope_rev"),
             models.UniqueConstraint(fields=["issue", "window_start", "window_end", "rule_version", "data_scope"],
-                                    condition=models.Q(is_stale=False), name="one_fresh_alert_per_window"),
+                                    condition=models.Q(is_stale=False, extraction_config__isnull=True),
+                                    name="one_fresh_alert_per_window"),
+            # trend-v2: also per extraction configuration and cohort
+            models.UniqueConstraint(fields=["issue", "window_start", "window_end", "rule_version", "data_scope",
+                                            "extraction_config", "cohort_key", "revision"],
+                                    condition=models.Q(extraction_config__isnull=False),
+                                    name="uniq_alert_v2_config_cohort_rev"),
+            models.UniqueConstraint(fields=["issue", "window_start", "window_end", "rule_version", "data_scope",
+                                            "extraction_config", "cohort_key"],
+                                    condition=models.Q(is_stale=False, extraction_config__isnull=False),
+                                    name="one_fresh_alert_v2_per_window"),
             models.CheckConstraint(condition=models.Q(window_end__gt=models.F("window_start")),
                                    name="alert_window_valid"),
         ]

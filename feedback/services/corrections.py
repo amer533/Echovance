@@ -33,7 +33,10 @@ def correct_analysis(message: CustomerMessage, user, *, message_type: str, aspec
                         for a in aspects],
             "needs_review": False, "review_reason": ""}
     try:
-        validated = extraction.validate_extraction(data, message.text)
+        # Flat human aspects are checked with the legacy structural rules (taxonomy pair, verbatim evidence with a
+        # letter or digit); the extract-v5 validator only accepts model output in the observation shape.
+        validated = extraction.validate_extraction(data, message.text,
+                                                   prompt_version=extraction.LEGACY_PROMPT_VERSION)
     except extraction.ExtractionSchemaError as exc:
         raise ActionError(f"Invalid correction: {exc}") from None
     # A reviewer may deliberately choose an "other" subtype; that flag only guards model uncertainty.

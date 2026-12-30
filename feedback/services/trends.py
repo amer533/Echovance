@@ -53,7 +53,12 @@ def fingerprint(ids) -> str:
 
 
 def mentions_in_scope(scope: str):
-    return IssueMention.objects.filter(is_active=True, source__in=SCOPE_SOURCES[scope])
+    """trend-v1 numerator: active mentions of fully SUCCEEDED analyses, matching its succeeded-only denominator.
+    Identical for every legacy analysis (the pipeline, snapshot import and corrections only ever created mentions
+    for succeeded analyses). Partially accepted extract-v5 roots (needs_review with accepted observations) are
+    outside the trend-v1 denominator and therefore outside its numerator; trend-v2 counts them consistently."""
+    return IssueMention.objects.filter(is_active=True, source__in=SCOPE_SOURCES[scope],
+                                       analysis__status=MessageAnalysis.Status.SUCCEEDED)
 
 
 @dataclass
@@ -316,9 +321,10 @@ def mark_stale(alert: IssueAlert, reason: str) -> None:
 
 
 def refresh_alert_staleness() -> int:
-    """Re-check every fresh alert's inputs against current active mentions; mark changed ones stale."""
+    """Re-check every fresh alert's inputs against current active mentions; mark changed ones stale.
+    trend-v1 alerts are checked here; trend-v2 runs and alerts by services/trends_v2.refresh_staleness."""
     n = 0
-    for alert in IssueAlert.objects.filter(is_stale=False):
+    for alert in IssueAlert.objects.filter(is_stale=False, extraction_config__isnull=True):
         if not alert.input_fingerprint:
             continue
         ids = mentions_in_scope(alert.data_scope).filter(
@@ -327,4 +333,5 @@ def refresh_alert_staleness() -> int:
         if fingerprint(ids) != alert.input_fingerprint:
             mark_stale(alert, "contributing analyses changed after this alert was created (re-analysis)")
             n += 1
-    return n
+    from .trends_v2 import refresh_staleness
+    return n + refresh_staleness()

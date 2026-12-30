@@ -1,0 +1,26 @@
+{% extends "feedback/base.html" %}
+{% block title %}Trend run #{{ run.pk }}{% endblock %}
+{% block content %}
+<div class="page-head"><div><p class="small"><a href="{% url 'trend-runs' %}">← Trend runs</a></p>
+  <h1>Trend run #{{ run.pk }} <span class="mono small">{{ run.rule_version }}</span></h1>
+  <p class="secondary small">Window {{ run.window_start|date:"j M Y" }} – {{ run.window_end|date:"j M Y" }} (exclusive end, UTC) · scope {{ run.data_scope }} · cohort <span class="mono">{{ run.cohort_key }}</span> · grouping revision {{ run.grouping_revision }} · configuration {{ run.extraction_config.prompt_version }}/{{ run.extraction_config.validator_version }}/{{ run.extraction_config.acceptance_policy }} <span class="mono">{{ run.extraction_config.config_hash }}</span></p></div>
+  {% if run.is_stale %}<span class="badge badge-bad">stale</span>{% endif %}</div>
+{% if run.is_stale %}<div class="banner banner-warn small">Stale since {{ run.stale_at|date:"j M Y H:i" }}: {{ run.stale_reason }}. This snapshot is kept unchanged; run detection again for current numbers.</div>{% endif %}
+{% if not run.sufficient_data %}<div class="banner banner-warn small">No alerts: {{ run.insufficient_reason }}</div>{% endif %}
+<section class="card"><h2>Coverage per window (oldest first)</h2>
+  <div class="table-wrap"><table><thead><tr><th>Window</th><th class="num">Received</th><th class="num">Attempted</th><th class="num">Usable</th><th class="num">Eligible (denominator)</th><th class="num">Unresolved</th><th class="num">Obs. accepted / pending / rejected</th><th class="num">Failed</th><th class="num">Privacy-blocked</th><th class="num">Other config.</th></tr></thead><tbody>
+  {% for c in run.coverage %}<tr><td class="small nowrap">{{ c.window_start|slice:":10" }} – {{ c.window_end|slice:":10" }}</td><td class="num">{{ c.received }}</td><td class="num">{{ c.attempted }}</td><td class="num">{{ c.usable }}</td><td class="num"><strong>{{ c.eligible }}</strong></td><td class="num">{{ c.unresolved }}</td><td class="num">{{ c.accepted_observations }} / {{ c.pending_observations }} / {{ c.rejected_observations }}</td><td class="num">{{ c.failed }}</td><td class="num">{{ c.privacy_blocked }}</td><td class="num">{{ c.other_configuration }}</td></tr>{% endfor %}
+  </tbody></table></div>
+  <details><summary class="small">Definitions</summary><ul class="small secondary">{% for k, v in definitions.items %}<li><strong>{{ k }}</strong>: {{ v }}</li>{% endfor %}</ul></details>
+</section>
+<section class="card" style="margin-top:16px"><h2>Issues (accepted mentions per eligible root)</h2>
+  {% if run.issue_counts %}<div class="table-wrap"><table><thead><tr><th>Issue</th><th class="num">Current</th><th>Baselines</th><th class="num">Pending (current)</th><th>Rule</th><th>Notes</th></tr></thead><tbody>
+  {% for i in run.issue_counts %}<tr><td class="mono small">{{ i.issue }}</td><td class="num">{{ i.current }}</td><td class="small">{{ i.baseline|join:", " }}</td><td class="num">{{ i.pending_current }}</td><td>{{ i.rule|default:"—" }}</td><td class="small">{{ i.reasons|join:"; " }}</td></tr>{% endfor %}
+  </tbody></table></div>{% else %}<p class="muted">No counted issues{% if not run.sufficient_data %} (insufficient data){% endif %}.</p>{% endif %}
+  {% if alerts %}<p class="small">Alerts created: {% for a in alerts %}<a href="{% url 'alert-detail' a.pk %}">#{{ a.pk }} {{ a.issue.key }}</a>{% if not forloop.last %}, {% endif %}{% endfor %}</p>{% endif %}
+</section>
+<section class="card" style="margin-top:16px"><h2>Accepted problem groups</h2>
+  <p class="small muted">Distinct eligible roots per window for ACCEPTED groups (candidate groups are never counted). Not used for alerts.</p>
+  {% if run.cluster_counts %}<ul class="small">{% for c in run.cluster_counts %}<li><a href="{% url 'cluster-detail' c.cluster_id %}">{{ c.code }} {{ c.title }}</a> (<span class="mono">{{ c.issue }}</span>): {{ c.counts_oldest_first|join:", " }}</li>{% endfor %}</ul>{% else %}<p class="muted small">None.</p>{% endif %}
+</section>
+{% endblock %}

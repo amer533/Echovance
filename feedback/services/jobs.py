@@ -8,6 +8,9 @@ Lifecycle: draft --authorize(manager)--> authorized --worker--> running --> comp
 * The worker (`manage.py process_jobs`) processes one message at a time. Every message is atomic, and
   selection skips messages already done, so stopping/crashing and resuming is safe.
 * Per-job limits (requests, tokens, cost) are enforced by RequestBudget(job=...) before each request.
+* A job is bound to the extraction-configuration identity it was created for (ai/identity.py: prompt, schema,
+  taxonomy, validator, acceptance policy, guide, preprocessing). The worker stops before any request when the
+  running code has another identity, or when the job has none (created before identities existed).
 """
 from __future__ import annotations
 
@@ -19,7 +22,7 @@ from django.core.exceptions import PermissionDenied
 from django.db import transaction
 from django.utils import timezone
 
-from feedback.ai import extraction
+from feedback.ai import extraction, identity
 from feedback.ai.client import LLMClient, get_llm_client
 from feedback.models import AnalysisJob
 
@@ -33,11 +36,11 @@ OPEN = {J.DRAFT, J.AUTHORIZED, J.RUNNING, J.PAUSED}
 
 def per_message_estimate(provider: str) -> dict:
     """Upper bound for one extraction request, computed like budget admission: system prompt + schema +
-    the longest possible user prompt (the message is truncated to LLM_MAX_INPUT_CHARS). Default job
-    limits use it, so a job can always afford the requests it was authorised for."""
+    the longest possible user prompt (a message longer than LLM_MAX_INPUT_CHARS: cut to that length plus the
+    truncation marker). Default job limits use it, so a job can always afford the requests it was authorised for."""
     import json
     max_chars = settings.LLM["MAX_INPUT_CHARS"]
-    longest_prompt, _ = extraction.build_user_prompt("x" * max_chars, max_chars)
+    longest_prompt, _ = extraction.build_user_prompt_v5("x" * (max_chars + 1), max_chars)
     est_in = llm_budget.estimate_tokens(extraction.SYSTEM_PROMPT, longest_prompt, json.dumps(extraction.OUTPUT_SCHEMA))
     est_out = settings.LLM["MAX_OUTPUT_TOKENS"]
     cost = llm_budget.estimate_cost(provider, est_in, est_out)
@@ -73,6 +76,7 @@ def create_job(*, user, selection: str, max_messages: int, message_ids: list[int
     return AnalysisJob.objects.create(
         selection=selection, message_ids=message_ids or [], provider=client.provider_name, model_name=client.model,
         prompt_version=extraction.PROMPT_VERSION, is_mock=client.is_mock, max_messages=max_messages,
+        extraction_config=identity.config_for_client(client),
         max_requests=max_requests,
         max_input_tokens=max_input_tokens if max_input_tokens is not None else est["input_tokens"],
         max_output_tokens=max_output_tokens if max_output_tokens is not None else est["max_output_tokens"],
@@ -150,6 +154,18 @@ def run_job(job_id: int, *, client: LLMClient | None = None, chunk: int = 25) ->
         return _finish(job, J.STOPPED, f"Provider not configured: {exc}")
     if (client.provider_name, client.model, client.is_mock) != (job.provider, job.model_name, job.is_mock):
         return _finish(job, J.STOPPED, "Provider/model configuration changed since the job was authorised.")
+    if extraction.PROMPT_VERSION != job.prompt_version:  # never label results of one prompt/validator as another
+        return _finish(job, J.STOPPED, f"Prompt version changed since the job was created ({job.prompt_version} -> "
+                                       f"{extraction.PROMPT_VERSION}); create a new job.")
+    running = identity.config_hash(identity.definition_for_client(client))
+    if job.extraction_config_id is None:
+        return _finish(job, J.STOPPED, "This job has no extraction-configuration identity (created before identities "
+                                       "existed); create a new job.")
+    if job.extraction_config.config_hash != running:
+        return _finish(job, J.STOPPED, f"Extraction configuration changed since the job was created "
+                                       f"({job.extraction_config.short_hash} -> {running[:12]}): prompt, schema, "
+                                       "taxonomy, validator, acceptance policy or preprocessing differ; create a new "
+                                       "job.")
     if not client.is_mock:
         client.guard = llm_budget.RequestBudget(job=job)
     service = AnalysisService(client=client, job=job)
@@ -181,17 +197,30 @@ def _finish(job, status, reason):
 
 
 def dev_sample_ids() -> list[int]:
-    """tweet_ids of the 50-message DEVELOPMENT split (data/eval/dev_examples.csv).
+    """tweet_ids of the 50-message DEVELOPMENT split (location: services/splits.py).
 
     Reads only the development file; the held-out evaluation sample is never opened here.
     """
-    import csv
-    from pathlib import Path
-    path = Path(settings.BASE_DIR) / "data" / "eval" / "dev_examples.csv"
-    if not path.exists():
-        return []
-    with path.open(newline="", encoding="utf-8") as f:
-        return [int(r["tweet_id"]) for r in csv.DictReader(f)]
+    from . import splits
+    return splits.ids("dev")
+
+
+def root_pks_for(tweet_ids: list[int]) -> list[int]:
+    """Primary keys of imported customer thread roots for EXACTLY these tweet ids (in the given order).
+
+    Fails instead of shrinking: duplicates, ids that are not imported and non-root/agent messages are errors,
+    so a job never silently analyses fewer messages than the cohort it was created for."""
+    dupes = len(tweet_ids) - len(set(tweet_ids))
+    if dupes:
+        raise ActionError(f"The cohort lists {dupes} duplicate id(s).")
+    from feedback.models import CustomerMessage
+    found = dict(CustomerMessage.objects.filter(source_message_id__in=tweet_ids, author_role="customer",
+                                                is_thread_root=True).values_list("source_message_id", "pk"))
+    missing = [t for t in tweet_ids if t not in found]
+    if missing:
+        raise ActionError(f"{len(missing)} of {len(tweet_ids)} cohort message(s) are not imported customer thread "
+                          f"roots (e.g. {missing[:3]}); import the data first. Nothing was created.")
+    return [found[t] for t in tweet_ids]
 
 
 def unused_dev_message_ids(n: int, seed: int) -> list[int]:

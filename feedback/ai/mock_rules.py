@@ -115,12 +115,21 @@ def suggest_action(prompt: str) -> dict:
     }
 
 
+def as_v5(out: dict) -> dict:
+    """The keyword result in the extract-v5 output shape (observations with mapping and issue_key)."""
+    return {"message_type": out["message_type"], "overall_sentiment": out["overall_sentiment"],
+            "observations": [{"description": a["summary"], "evidence": a["evidence"], "basis": "explicit",
+                              "mapping": "known_mapping", "issue_key": f"{a['category']}.{a['subtype']}",
+                              "sentiment": a["sentiment"]} for a in out["aspects"]],
+            "concern": ""}
+
+
 def respond(schema_name: str, user_prompt: str) -> str:
     if schema_name == "message_extraction":
         m = re.search(r"<customer_message>\n(.*)\n</customer_message>", user_prompt, flags=re.DOTALL)
-        text = m.group(1) if m else user_prompt
+        text = (m.group(1) if m else user_prompt).removesuffix("\n[message truncated]")
         # The prompt neutralises angle brackets; restore so evidence matches the stored text.
-        return json.dumps(extract(text.replace("‹", "<").replace("›", ">")))
+        return json.dumps(as_v5(extract(text.replace("‹", "<").replace("›", ">"))))
     if schema_name == "action_suggestion":
         return json.dumps(suggest_action(user_prompt))
     raise ValueError(f"mock provider has no rule for schema {schema_name}")

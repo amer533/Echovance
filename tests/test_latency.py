@@ -115,8 +115,7 @@ def test_rate_limited_job_records_true_provider_latency(settings):
 
     def handler(request):
         clock.advance(1.5)  # the provider takes 1.5 s
-        out = {"message_type": "question", "is_complaint": False, "overall_sentiment": "neutral", "aspects": [],
-               "needs_review": False, "review_reason": ""}
+        out = {"message_type": "question", "overall_sentiment": "neutral", "observations": [], "concern": ""}
         return httpx.Response(200, json=chat_completion(json.dumps(out), completion_tokens=50))
 
     provider = openai_provider(handler, max_output_tokens=256)

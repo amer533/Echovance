@@ -1,0 +1,61 @@
+{
+ "kind": "temporal_cohort",
+ "window_end": "2017-12-01T00:00:00+00:00",
+ "window_days": 7,
+ "seed": 20171201,
+ "per_window": 25,
+ "offset": 150,
+ "total": 100,
+ "inputs": {
+  "subset_sha256": "fa212f70d89648976be29a51fe60ed650b644f67afc27f30e545bc2ac95f84cb",
+  "dev_split_sha256": "c1a7b2438b0b67d9be26fe65f77c5e1b5adba7649873d576489d49af4bd3d998",
+  "eval_split_sha256": "c10e7145dfe111e24fdb38014b4de9bdf42251c804562114a48cc85f4878d65b"
+ },
+ "selection": "customer thread roots in [start, end) UTC minus development and held-out split ids; sorted, shuffled with Random(f'{seed}:{window_start}'), sliced [offset, offset + per_window)",
+ "windows": [
+  {
+   "window_start": "2017-11-03T00:00:00+00:00",
+   "window_end": "2017-11-10T00:00:00+00:00",
+   "available_customer_roots": 504,
+   "eligible_after_split_exclusion": 474,
+   "offset": 150,
+   "count": 25,
+   "permutation_sha256": "6dc6a4e38605bcd7757182cfa78a5dd8963940e1bc4877f2f315f1369af664cf",
+   "file": "window-2017-11-03.json",
+   "file_sha256": "04f2b0e44e442e05eb2b09e5808756a5a4527e380d9c813c9aeadfb28b95b07f"
+  },
+  {
+   "window_start": "2017-11-10T00:00:00+00:00",
+   "window_end": "2017-11-17T00:00:00+00:00",
+   "available_customer_roots": 550,
+   "eligible_after_split_exclusion": 527,
+   "offset": 150,
+   "count": 25,
+   "permutation_sha256": "eee9d10abaf9ae6196d9985ba878327f3c8bee0b469b9fc1636e3030f11dc96c",
+   "file": "window-2017-11-10.json",
+   "file_sha256": "0e5f54eaa903e8e1d05a3d30c569738529b513dbcd0b9c5aa01cce62f716167c"
+  },
+  {
+   "window_start": "2017-11-17T00:00:00+00:00",
+   "window_end": "2017-11-24T00:00:00+00:00",
+   "available_customer_roots": 445,
+   "eligible_after_split_exclusion": 416,
+   "offset": 150,
+   "count": 25,
+   "permutation_sha256": "9f78c666c0895443b03943f158dd3d376fc4f8e20580e05be30fa806f2de5760",
+   "file": "window-2017-11-17.json",
+   "file_sha256": "6d47644a2230bc4d04d1348e06588e81a9c9b4a5ee9495b429e3ac48c022253a"
+  },
+  {
+   "window_start": "2017-11-24T00:00:00+00:00",
+   "window_end": "2017-12-01T00:00:00+00:00",
+   "available_customer_roots": 547,
+   "eligible_after_split_exclusion": 513,
+   "offset": 150,
+   "count": 25,
+   "permutation_sha256": "abcf0adb76665cba10c4a71ed1f493c14f29dfc063396bd4a9f664f930cc446e",
+   "file": "window-2017-11-24.json",
+   "file_sha256": "9b7df0e3be47c4f170f25262acfcfbd795c4bab4dbb335d7f1fbe4a999d3615b"
+  }
+ ]
+}
